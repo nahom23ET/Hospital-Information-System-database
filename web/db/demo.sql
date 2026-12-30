@@ -228,3 +228,69 @@ INSERT INTO staff_schedule (employee_id, department_id, shift_id, shift_date, st
 SELECT e.employee_id, e.department_id, CASE WHEN p.position_name ~* 'nurse|physician|surgeon|tech' THEN 1 ELSE 11 END, current_date + d, 'Scheduled'
 FROM users u JOIN employees e USING (employee_id) JOIN positions p USING (position_id), generate_series(0, 13) d
 WHERE e.status = 'Active' AND e.department_id IS NOT NULL AND (d + e.employee_id) % 7 NOT IN (0, 3, 6) AND NOT EXISTS (SELECT 1 FROM staff_schedule s WHERE s.employee_id = e.employee_id AND s.shift_date = current_date + d);
+
+-- ---------- caregivers ----------
+-- Mia is William Jackson's daughter. He sees her record from his own sign-in.
+DO $$ DECLARE mia int; e1 int; e2 int; o int; c int; BEGIN
+  INSERT INTO patients (mrn, first_name, last_name, dob, sex, pronouns, preferred_language, phone) VALUES ('MRN-MIA', 'Mia', 'Jackson', current_date - interval '8 years 4 months', 'F', 'she/her', 'English', '555-3112') RETURNING patient_id INTO mia;
+  UPDATE patients SET mrn = 'MRN' || mia WHERE patient_id = mia;
+  INSERT INTO patient_proxies (caregiver_account_id, patient_id, relationship, granted_at, granted_by_user_id)
+  SELECT patient_account_id, mia, 'Parent', localtimestamp - interval '200 days', (SELECT user_id FROM users WHERE username = 'brianna.morris') FROM patient_accounts WHERE patient_id = 12;
+  INSERT INTO patient_insurance (patient_id, insurance_id, policy_number, is_primary) VALUES (mia, 7, 'UHC-10012-02', true);
+  INSERT INTO patient_emergency_contacts (patient_id, contact_name, relationship_to_patient, phone, is_primary) VALUES (mia, 'William Jackson', 'Father', '555-3111', true), (mia, 'Ruth Jackson', 'Mother', '555-3112', false);
+  INSERT INTO patient_allergies (patient_id, allergy_id, recorded_by_provider_id, reaction, severity, noted_date, status) SELECT mia, allergy_id, 6, 'Hives', 'Moderate', current_date - 900, 'Active' FROM allergies WHERE allergen_name = 'Peanuts';
+  INSERT INTO patient_immunizations (patient_id, vaccine_id, dose_number, administered_on, information_source)
+  SELECT mia, v, d, current_date - ago, 'Given here' FROM (VALUES (2, 1, 2980), (4, 1, 2920), (3, 1, 2920), (1, 1, 2650), (5, 1, 2650), (1, 2, 1550), (4, 5, 1550), (8, 1, 60)) x(v, d, ago);
+  INSERT INTO encounters (patient_id, department_id, attending_provider_id, encounter_type, admit_datetime, discharge_datetime, discharge_disposition, status)
+  VALUES (mia, 6, 6, 'Outpatient', current_date - 200 + time '10:00', current_date - 200 + time '10:40', 'Home', 'Closed') RETURNING encounter_id INTO e1;
+  INSERT INTO encounters (patient_id, department_id, attending_provider_id, encounter_type, admit_datetime, discharge_datetime, discharge_disposition, status)
+  VALUES (mia, 6, 6, 'Outpatient', current_date - 60 + time '10:00', current_date - 60 + time '10:40', 'Home', 'Closed') RETURNING encounter_id INTO e2;
+  INSERT INTO vital_signs (encounter_id, recorded_by_employee_id, temperature, heart_rate, respiratory_rate, systolic_bp, diastolic_bp, oxygen_saturation, weight_kg, height_cm, bmi, recorded_at) VALUES
+    (e1, 25, 36.7, 92, 20, 98, 60, 99, 25.4, 126, 16.0, current_date - 200 + time '10:05'), (e2, 25, 36.8, 88, 20, 100, 62, 99, 26.6, 128, 16.2, current_date - 60 + time '10:05');
+  INSERT INTO diagnoses (encounter_id, icd10_code, description, diagnosis_type, diagnosed_by_provider_id, diagnosed_datetime) VALUES (e2, 'Z00.129', 'Child health exam', 'Final', 6, current_date - 60 + time '10:30');
+  INSERT INTO lab_orders (encounter_id, ordered_by_provider_id, order_datetime, status) VALUES (e1, 6, current_date - 200 + time '10:20', 'Resulted') RETURNING lab_order_id INTO o;
+  INSERT INTO lab_order_items VALUES (o, 4), (o, 71);
+  INSERT INTO lab_results (lab_order_id, lab_test_id, result_value, result_datetime, flag) VALUES (o, 4, '11.6', current_date - 200 + time '15:00', 'Low'), (o, 71, '14', current_date - 200 + time '15:00', 'Normal');
+  INSERT INTO lab_orders (encounter_id, ordered_by_provider_id, order_datetime, status) VALUES (e2, 6, current_date - 60 + time '10:20', 'Resulted') RETURNING lab_order_id INTO o;
+  INSERT INTO lab_order_items VALUES (o, 4), (o, 71);
+  INSERT INTO lab_results (lab_order_id, lab_test_id, result_value, result_datetime, flag) VALUES (o, 4, '12.7', current_date - 60 + time '15:00', 'Normal'), (o, 71, '31', current_date - 60 + time '15:00', 'Normal');
+  INSERT INTO clinical_notes (provider_id, encounter_id, note_type_id, note_title, note_text, note_status, created_at, signed_at) VALUES
+    (6, e2, 7, 'Yearly check-up', 'Growing well. Iron level is back in the usual range after three months of iron-rich food. Flu shot given.', 'Signed', current_date - 60 + time '10:30', current_date - 60 + time '10:45');
+  INSERT INTO discharge_notes (encounter_id, patient_id, provider_id, discharge_diagnosis, instructions, follow_up_date, follow_up_location, return_precautions, discharge_status, created_at, signed_at, delivered_at) VALUES
+    (e2, mia, 6, 'Child health exam', 'Keep offering beans, eggs and leafy greens. Mia can do all sports.', current_date + 300, 'Main Hospital, Pediatrics', 'Call us for a fever above 39 C or for hives after food.', 'Delivered', current_date - 60 + time '10:40', current_date - 60 + time '10:45', current_date - 60 + time '11:00');
+  INSERT INTO procedures (encounter_id, performed_by_provider_id, cpt_code, description, procedure_datetime) VALUES (e2, 6, '99393', 'Pediatric preventive visit age 5-11', current_date - 60 + time '10:00');
+  c := submit_claim(e2, NULL);
+  PERFORM decide_claim(c, (SELECT round(total_amount * 0.8, 2) FROM claims WHERE claim_id = c), NULL, NULL);
+  UPDATE claims SET submitted_datetime = current_date - 60 + time '16:00', reviewed_at = current_date - 50 + time '11:00' WHERE claim_id = c;
+  UPDATE payments SET payment_datetime = current_date - 50 + time '11:00' WHERE claim_id = c;
+  INSERT INTO patient_messages (patient_id, provider_id, sent_by, subject, body, sent_at, written_by) VALUES
+    (mia, 6, 'Patient', 'School form', 'Mia needs a form for sports at school. Can you sign it?', localtimestamp - interval '3 days', 'William Jackson (Parent)'),
+    (mia, 6, 'Provider', 'School form', 'Yes. Bring it to the next visit and I will sign it.', localtimestamp - interval '2 days', NULL);
+  INSERT INTO appointments (patient_id, provider_id, department_id, appt_datetime, duration_minutes, status) VALUES (mia, 6, 6, current_date + 12 + time '16:00', 30, 'Scheduled');
+END $$;
+
+-- ---------- payment plans ----------
+INSERT INTO payment_plans (claim_id, patient_id, total, months, first_due, created_at)
+SELECT claim_id, patient_id, patient_owes, CASE WHEN patient_owes > 1000 THEN 12 ELSE 6 END, current_date - 35, localtimestamp - interval '65 days' FROM v_claim_balance WHERE claim_id IN (4, 24);
+SELECT pay_bill(claim_id, patient_id, sum(amount), 'Debit Card') FROM v_plan_installment WHERE n <= CASE claim_id WHEN 4 THEN 2 ELSE 1 END AND claim_id IN (4, 24) GROUP BY claim_id, patient_id;
+UPDATE payments SET payment_datetime = localtimestamp - interval '36 days' WHERE claim_id IN (4, 24) AND payment_source = 'Patient' AND transaction_reference LIKE 'DEMO-%';
+
+-- ---------- prices ----------
+INSERT INTO service_prices (code, service_name, kind, price) VALUES
+  ('99213', 'Doctor visit', 'Visits', 200), ('99212', 'Short follow-up visit', 'Visits', 135), ('99393', 'Child check-up, age 5 to 11', 'Visits', 185), ('99283', 'Emergency visit', 'Visits', 540),
+  ('71045', 'Chest X-ray', 'Scans', 200), ('73562', 'Knee X-ray', 'Scans', 185), ('77067', 'Mammogram, both sides', 'Scans', 245), ('93306', 'Heart ultrasound', 'Scans', 620), ('70450', 'CT scan of the head', 'Scans', 690), ('71260', 'CT scan of the chest with contrast', 'Scans', 820), ('70551', 'MRI of the brain', 'Scans', 1250), ('72148', 'MRI of the lower back', 'Scans', 1180),
+  ('93000', 'Heart tracing (ECG)', 'Tests', 120), ('85025', 'Complete blood count', 'Tests', 45), ('80061', 'Cholesterol test', 'Tests', 60), ('83036', 'Diabetes blood test (A1C)', 'Tests', 55), ('94010', 'Breathing test', 'Tests', 140), ('95816', 'Brain wave test (EEG)', 'Tests', 410),
+  ('20610', 'Joint injection', 'Treatments', 260), ('43235', 'Upper stomach camera exam', 'Treatments', 1450), ('90471', 'Vaccine visit', 'Treatments', 85);
+INSERT INTO plan_benefits SELECT insurance_id, CASE WHEN plan_name ~* 'hmo|medicaid' THEN 20 WHEN plan_name ~* 'premium|plus|choice' THEN 30 ELSE 40 END, CASE WHEN plan_name ~* 'premium|plus|advantage' THEN 10 ELSE 20 END FROM insurance_plans;
+
+-- ---------- video visits and requests ----------
+DO $$ DECLARE a int; BEGIN
+  UPDATE appointments SET appt_datetime = appt_datetime + interval '7 days' WHERE provider_id = 1 AND status = 'Scheduled' AND appt_datetime = current_date + time '16:30';
+  INSERT INTO appointments (patient_id, provider_id, department_id, appt_datetime, duration_minutes, status) VALUES (12, 1, 9, current_date + time '16:30', 30, 'Scheduled') RETURNING appointment_id INTO a;
+  INSERT INTO telehealth_sessions (appointment_id, platform, patient_state, outcome) VALUES (a, 'Video visit', 'IN', 'Scheduled');
+END $$;
+INSERT INTO appointment_requests (full_name, dob, phone, preferred_language, department_id, provider_id, reason, best_time, visit_kind, created_at) VALUES
+  ('Elena Vargas', '1988-03-14', '555-7741', 'Spanish', 2, 3, 'My heart skips beats when I climb the stairs.', 'Morning', 'In person', localtimestamp - interval '2 hours'),
+  ('Thomas Reid', '1961-11-02', '555-7752', 'English', 7, NULL, 'My knee has hurt for three months.', 'Any', 'In person', localtimestamp - interval '20 hours'),
+  ((SELECT first_name || ' ' || last_name FROM patients WHERE patient_id = 30), (SELECT dob FROM patients WHERE patient_id = 30), '555-7763', 'English', 8, 5, 'Headaches almost every day since last month.', 'Afternoon', 'Video', localtimestamp - interval '26 hours');
+UPDATE providers SET languages = CASE provider_id % 5 WHEN 2 THEN '{English,Spanish}' WHEN 4 THEN '{English,French}' WHEN 0 THEN '{English,Spanish,French}' ELSE '{English}' END::text[];

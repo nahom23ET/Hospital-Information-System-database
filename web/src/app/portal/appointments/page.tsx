@@ -15,9 +15,9 @@ export default async function Appointments({ searchParams }: { searchParams: Pro
   const { t, lang } = await getT();
   const { booked } = await searchParams;
   const rows = await q(
-    `SELECT a.*, v.provider_name, v.specialty, d.department_name, a.appt_datetime > localtimestamp AS ahead, EXISTS (SELECT 1 FROM check_ins c WHERE c.appointment_id = a.appointment_id) AS checked_in
+    `SELECT a.*, (SELECT state FROM v_video x WHERE x.appointment_id = a.appointment_id) AS video, v.provider_name, v.specialty, d.department_name, a.appt_datetime > localtimestamp AS ahead, EXISTS (SELECT 1 FROM check_ins c WHERE c.appointment_id = a.appointment_id) AS checked_in
      FROM appointments a JOIN v_provider v USING (provider_id) LEFT JOIN departments d ON d.department_id = a.department_id WHERE a.patient_id = $1 ORDER BY appt_datetime`, [me.patientId]);
-  const up = rows.filter((r) => r.status === "Scheduled" && r.appt_datetime >= today());
+  const up = rows.filter((r) => r.video === "Live" || (r.status === "Scheduled" && r.appt_datetime >= today()));
   const past = rows.filter((r) => !up.includes(r)).reverse();
   return (
     <>
@@ -28,10 +28,11 @@ export default async function Appointments({ searchParams }: { searchParams: Pro
           <Table caption={t("Coming up")} head={[t("When"), t("With"), t("Where"), ""]} empty={t("You have no upcoming appointments.")}
             rows={up.map((a) => [
               <><span className="font-semibold">{longDay(a.appt_datetime, lang)}</span><br />{time(a.appt_datetime, lang)}, {t("{n} minutes", { n: a.duration_minutes })}</>,
-              <>{a.provider_name}<br /><span className="text-sm text-muted">{a.specialty}</span></>, t(a.department_name ?? ""),
+              <>{a.provider_name}<br /><span className="text-sm text-muted">{t(a.specialty)}</span></>, a.video ? <Badge key="v">{t("By video")}</Badge> : t(a.department_name ?? ""),
               <div key="a" className="flex flex-wrap gap-2">
-                {a.appt_datetime.slice(0, 10) === today() && !a.checked_in && <FormDialog small tone="primary" open={t("Check in")} title={t("Check in")} action={checkInOnline} submit={t("Check in")} closeLabel={t("Close")}><Hidden name="id" value={a.appointment_id} /><Area label={t("Is there anything you want us to know first?")} name="symptoms" /></FormDialog>}
-                {a.checked_in ? <Badge tone="good">{t("Checked in")}</Badge> : a.ahead && <ActionForm inline tone="bad" action={cancelVisit} submit={t("Cancel")} confirm={t("Cancel this visit?")}><Hidden name="id" value={a.appointment_id} /></ActionForm>}
+                {a.video && <Link className="btn btn-primary btn-sm" href={`/portal/video/${a.appointment_id}`}>{t("Open the video visit")}</Link>}
+                {!a.video && a.appt_datetime.slice(0, 10) === today() && !a.checked_in && <FormDialog small tone="primary" open={t("Check in")} title={t("Check in")} action={checkInOnline} submit={t("Check in")} closeLabel={t("Close")}><Hidden name="id" value={a.appointment_id} /><Area optional={t("optional")} label={t("Is there anything you want us to know first?")} name="symptoms" /></FormDialog>}
+                {a.checked_in && !a.video ? <Badge tone="good">{t("Checked in")}</Badge> : a.ahead && a.status === "Scheduled" && <ActionForm inline tone="bad" action={cancelVisit} submit={t("Cancel")} confirm={t("Cancel this visit?")}><Hidden name="id" value={a.appointment_id} /></ActionForm>}
               </div>])} />
         </Card>
         <Card title={t("Past appointments")} flush>

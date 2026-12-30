@@ -4,7 +4,9 @@ A patient portal and a staff app built on the hospital database in this reposito
 
 ## What it does
 
-- **Patients** book and cancel visits, check in, see results, medications and documents, pay bills, ask for refills and write to their care team.
+- **Anyone** can look up departments and doctors, see open times, check a price with or without insurance, and ask for an appointment. The front desk answers from its Requests page.
+- **Patients** book and cancel visits, check in, see results, medications and documents, pay bills, ask for refills and write to their care team. They can pay a bill in monthly parts and see a doctor by video. The video visit is a demo: the waiting room and the steps are real, the call is not, and no camera or microphone is used.
+- **Caregivers** switch from their own record to the record of someone they care for. The front desk gives and removes access, an adult patient can stop it, and a parent's access ends on the child's 18th birthday. The server checks it on every request.
 - **Doctors and nurses** open charts, record vital signs, write and sign notes, prescribe and order with safety checks, give medications, order labs and scans, and finish visits.
 - **Other staff** have their own screens: front desk, pharmacy, lab, imaging, surgery, blood bank, beds and rooms, supplies, billing and claims, HR and payroll, research, safety, accounts, the audit log and a manager dashboard.
 - **For everyone:** phone and computer layouts, light and dark colors, larger text, printable pages, an assistant, and Spanish and French. The screens for patients are fully translated. In the staff app the menu, headings and home page are translated and the detailed screens are in English.
@@ -24,7 +26,7 @@ npm run dev
 
 ## How it is built
 
-- Next.js, TypeScript, Tailwind and PostgreSQL. `db/tables.sql`, `db/data.sql` and `db/constraints.sql` are converted from the MySQL files by `tools/convert.py`. `db/logic.sql` holds the safety rules, ported from the MySQL triggers and procedures.
+- Next.js, TypeScript, Tailwind and PostgreSQL. `db/tables.sql`, `db/data.sql` and `db/constraints.sql` are converted from the MySQL files by `tools/convert.py`. `db/logic.sql` holds the safety rules, ported from the MySQL triggers and procedures. `db/features.sql` adds the tables for public requests, caregivers, payment plans, prices and video visits.
 - `db/shift.sql` moves the sample dates so that the hospital always looks busy today. `db/demo.sql` adds sign-ins, demo history, and roles that match each person's job. In the original sample data some roles don't match (for example, transport staff could submit claims).
 - `npm run build` loads the demo data when the database is empty or older than `VERSION` in `db/setup.mjs`.
 

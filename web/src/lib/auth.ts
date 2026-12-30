@@ -9,7 +9,12 @@ export type Staff = {
   kind: "staff"; userId: number; employeeId: number; providerId: number | null;
   name: string; role: string; position: string; perms: Set<string>;
 };
-export type Patient = { kind: "patient"; patientId: number; name: string; language: string | null };
+export type Person = { patientId: number; name: string; relationship: string };
+/** `patientId` and `name` are the record on screen. A caregiver can switch it to someone in `people`. */
+export type Patient = {
+  kind: "patient"; patientId: number; name: string; language: string | null;
+  own: { patientId: number; name: string }; accountId: number; caring: Person | null; people: Person[];
+};
 export type Session = Staff | Patient;
 
 const COOKIE = "sid";
@@ -50,10 +55,16 @@ export async function signOut() {
   jar.delete(COOKIE);
 }
 
+/** Shows the record of someone this person cares for, or their own again. */
+export async function viewRecord(me: Patient, patientId: number) {
+  const to = me.people.some((x) => x.patientId === patientId) ? patientId : null;
+  await q("UPDATE app_sessions SET viewing_patient_id = $2 WHERE token_hash = $1 AND patient_account_id = $3", [hash((await cookies()).get(COOKIE)?.value ?? ""), to, me.accountId]);
+}
+
 export const getSession = cache(async (): Promise<Session | null> => {
   const token = (await cookies()).get(COOKIE)?.value;
   if (!token) return null;
-  const s = await one("SELECT user_id, patient_account_id FROM app_sessions WHERE token_hash = $1 AND expires_at > now()", [hash(token)]);
+  const s = await one("SELECT user_id, patient_account_id, viewing_patient_id FROM app_sessions WHERE token_hash = $1 AND expires_at > now()", [hash(token)]);
   if (!s) return null;
   if (s.user_id) {
     const u = await one(
@@ -69,7 +80,15 @@ export const getSession = cache(async (): Promise<Session | null> => {
   const p = await one(
     `SELECT p.patient_id, concat(coalesce(p.preferred_name, p.first_name), ' ', p.last_name) AS name, p.preferred_language
      FROM patient_accounts a JOIN patients p USING (patient_id) WHERE a.patient_account_id = $1 AND a.account_status = 'Active' AND p.deleted_at IS NULL`, [s.patient_account_id]);
-  return p ? { kind: "patient", patientId: p.patient_id, name: p.name, language: p.preferred_language } : null;
+  if (!p) return null;
+  // Checked on every request, so access that was taken away stops at once.
+  const people = (await q(
+    `SELECT v.patient_id, v.relationship, concat(coalesce(p.preferred_name, p.first_name), ' ', p.last_name) AS name
+     FROM v_live_proxy v JOIN patients p USING (patient_id) WHERE v.caregiver_account_id = $1 ORDER BY name`, [s.patient_account_id]))
+    .map((x): Person => ({ patientId: x.patient_id, name: x.name, relationship: x.relationship }));
+  const own = { patientId: p.patient_id, name: p.name };
+  const caring = people.find((x) => x.patientId === s.viewing_patient_id) ?? null;
+  return { kind: "patient", patientId: (caring ?? own).patientId, name: (caring ?? own).name, language: p.preferred_language, own, accountId: s.patient_account_id, caring, people };
 });
 
 /** For staff pages. Any one of the permissions is enough. */

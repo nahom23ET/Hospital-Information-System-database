@@ -1,5 +1,5 @@
 "use client";
-import { startTransition, useActionState, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, startTransition, useActionState, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import type { Result } from "@/lib/action";
 
@@ -21,6 +21,19 @@ export function Announcer() {
   );
 }
 
+/** Whose record this page shows. Every form in the portal sends it along, so nothing is saved to the wrong person. */
+const RecordContext = createContext<number | null>(null);
+export function ShownRecord({ id, children }: { id: number; children: ReactNode }) {
+  useEffect(() => {
+    // Another tab of the same browser may still show the other person.
+    const c = new BroadcastChannel("record");
+    c.onmessage = (e) => { if (e.data !== id) location.reload(); };
+    c.postMessage(id);
+    return () => c.close();
+  }, [id]);
+  return <RecordContext value={id}>{children}</RecordContext>;
+}
+
 export function ActionForm({ action, submit, children, tone = "primary", onDone, inline, busy = "Saving…", confirm }: {
   action: Action; submit: string; children?: ReactNode; tone?: "primary" | "plain" | "bad"; onDone?: () => void; inline?: boolean; busy?: string; confirm?: string;
 }) {
@@ -31,6 +44,7 @@ export function ActionForm({ action, submit, children, tone = "primary", onDone,
     else if (r?.error && inline) say?.(r.error);
     return r ?? {};
   }, {});
+  const record = useContext(RecordContext);
   const [asking, setAsking] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const done = useRef(onDone);
@@ -46,6 +60,7 @@ export function ActionForm({ action, submit, children, tone = "primary", onDone,
       const fd = new FormData(e.currentTarget);
       startTransition(() => run(fd));
     }} className={inline ? "inline-block" : "grid gap-4"}>
+      {record && <input type="hidden" name="record" value={record} />}
       {children}
       {state.error && <p role="alert" className="rounded-lg bg-bad-soft px-3 py-2 font-semibold text-bad">{state.error}</p>}
       {confirm && !asking ? (

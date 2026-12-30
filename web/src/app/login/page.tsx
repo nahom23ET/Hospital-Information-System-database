@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { getPrefs, getT } from "@/lib/i18n";
@@ -16,10 +17,10 @@ export default async function Login() {
   return (
     <div className="grid min-h-dvh lg:grid-cols-[minmax(24rem,30rem)_minmax(0,1fr)]">
       <div className="flex flex-col bg-surface px-6 py-6 sm:px-10">
-        <div className="flex items-center justify-between gap-3">
-          <p className="flex items-center gap-2 text-lg font-bold"><Mark />{t("Main Hospital")}</p>
+        <header className="flex items-center justify-between gap-3">
+          <Link href="/" className="flex items-center gap-2 text-lg font-bold"><Mark />{t("Main Hospital")}</Link>
           <DisplaySettings prefs={prefs} t={shellLabels(t)} />
-        </div>
+        </header>
         <main id="main" className="my-auto py-10">
           <h1 className="text-3xl font-bold">{t("Sign in")}</h1>
           <p className="mb-6 mt-2 text-muted">{t("Patients and staff use the same page.")}</p>

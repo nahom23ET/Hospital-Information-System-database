@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { scryptSync } from "node:crypto";
 import pg from "pg";
 
-export const VERSION = 3;
+export const VERSION = 4;
 export const DEMO_PASSWORD = "demo1234";
 const dir = join(process.cwd(), "db");
 const read = (f) => readFileSync(join(dir, f), "utf8");
@@ -29,6 +29,7 @@ export async function resetDatabase(url) {
     await client.query(read("shift.sql"));
     await client.query(read("constraints.sql"));
     await client.query(read("logic.sql"));
+    await client.query(read("features.sql"));
     await client.query(read("demo.sql").replaceAll("{{HASH}}", hashPassword(DEMO_PASSWORD, "hospital-demo")));
     await client.query(`CREATE TABLE app_meta (version int NOT NULL, ai_calls int NOT NULL DEFAULT 0, reset_at timestamptz NOT NULL DEFAULT now()); INSERT INTO app_meta (version) VALUES (${VERSION})`);
     await client.query(`ALTER ROLE ${id(who.u)} IN DATABASE ${id(who.d)} SET search_path = his`);

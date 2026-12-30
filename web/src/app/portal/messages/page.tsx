@@ -20,18 +20,18 @@ export default async function Messages() {
     <>
       <PageHead title={t("Messages")} sub={t("For questions that can wait. In an emergency, call 911.")}>
         <FormDialog tone="primary" open={t("New message")} title={t("New message")} action={sendMessage} submit={t("Send")} closeLabel={t("Close")}>
-          <Select label={t("Doctor")} name="provider" required placeholder={t("Choose a doctor")} options={providers.map((p) => ({ value: p.provider_id, label: `${p.provider_name}, ${p.specialty}` }))} />
+          <Select label={t("Doctor")} name="provider" required placeholder={t("Choose a doctor")} options={providers.map((p) => ({ value: p.provider_id, label: `${p.provider_name}, ${t(p.specialty)}` }))} />
           <Input label={t("Subject")} name="subject" required maxLength={150} /><Area label={t("Message")} name="body" required maxLength={3000} />
         </FormDialog>
       </PageHead>
       <Stack>
         {!threads.length && <Card><p className="text-muted">{t("You have no messages yet.")}</p></Card>}
         {threads.map((m) => (
-          <Card key={m[0].provider_id} title={`${m[0].provider_name}, ${m[0].specialty}`}>
+          <Card key={m[0].provider_id} title={`${m[0].provider_name}, ${t(m[0].specialty)}`}>
             <ol className="mb-4 grid gap-3">
               {m.map((x) => (
                 <li key={x.message_id} className={`max-w-[85%] rounded-xl px-4 py-3 ${x.sent_by === "Patient" ? "justify-self-end bg-primary-soft" : "justify-self-start bg-info-soft"}`}>
-                  <p className="text-sm text-muted">{x.sent_by === "Patient" ? t("You") : x.provider_name}, {dayTime(x.sent_at, lang)}</p>{x.subject && <p className="font-semibold">{x.subject}</p>}<p className="whitespace-pre-line break-words">{x.body}</p>
+                  <p className="text-sm text-muted">{x.sent_by === "Patient" ? (x.written_by ?? (me.caring ? me.name : t("You"))) : x.provider_name}, {dayTime(x.sent_at, lang)}</p>{x.subject && <p className="font-semibold">{x.subject}</p>}<p className="whitespace-pre-line break-words">{x.body}</p>
                 </li>))}
             </ol>
             <ActionForm action={sendMessage} submit={t("Send")} busy={t("Sending…")}><Hidden name="provider" value={m[0].provider_id} /><Hidden name="subject" value={m[m.length - 1].subject ?? ""} /><Area id={`r${m[0].provider_id}`} rows={2} label={t("Reply")} name="body" required maxLength={3000} /></ActionForm>

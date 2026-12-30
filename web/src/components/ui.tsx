@@ -109,23 +109,24 @@ export function Note({ tone = "info", children }: { tone?: Tone; children: React
   return <div className={`rounded-lg px-4 py-3 ${TONES[tone]}`}>{children}</div>;
 }
 
-type FieldBase = { label: string; name: string; hint?: string; required?: boolean };
-export function Input({ label, name, hint, required, ...rest }: FieldBase & React.InputHTMLAttributes<HTMLInputElement>) {
+/** `optional` is the word after a field that can stay empty. An empty string hides it, for filters. */
+type FieldBase = { label: string; name: string; hint?: string; required?: boolean; optional?: string };
+export function Input({ label, name, hint, required, optional = "optional", ...rest }: FieldBase & React.InputHTMLAttributes<HTMLInputElement>) {
   const id = `${rest.id ?? "f"}-${name}`;
   return (
     <div>
-      <label className="label" htmlFor={id}>{label}{!required && rest.type !== "hidden" && <span className="font-normal text-muted"> (optional)</span>}</label>
+      <label className="label" htmlFor={id}>{label}{!required && optional && rest.type !== "hidden" && <span className="font-normal text-muted"> ({optional})</span>}</label>
       <input className="input" {...rest} id={id} name={name} required={required} aria-describedby={hint ? `${id}-h` : undefined} />
       {hint && <p id={`${id}-h`} className="mt-1 text-sm text-muted">{hint}</p>}
     </div>
   );
 }
 export type Option = { value: string | number; label: string };
-export function Select({ label, name, hint, required, options, placeholder, ...rest }: FieldBase & { options: (Option | string)[]; placeholder?: string } & React.SelectHTMLAttributes<HTMLSelectElement>) {
+export function Select({ label, name, hint, required, optional = "optional", options, placeholder, ...rest }: FieldBase & { options: (Option | string)[]; placeholder?: string } & React.SelectHTMLAttributes<HTMLSelectElement>) {
   const id = `${rest.id ?? "f"}-${name}`;
   return (
     <div>
-      <label className="label" htmlFor={id}>{label}{!required && <span className="font-normal text-muted"> (optional)</span>}</label>
+      <label className="label" htmlFor={id}>{label}{!required && optional && <span className="font-normal text-muted"> ({optional})</span>}</label>
       <select className="input" defaultValue="" {...rest} id={id} name={name} required={required} aria-describedby={hint ? `${id}-h` : undefined}>
         {placeholder !== undefined && <option value="">{placeholder}</option>}
         {options.map((o) => (typeof o === "string" ? <option key={o}>{o}</option> : <option key={o.value} value={o.value}>{o.label}</option>))}
@@ -134,11 +135,11 @@ export function Select({ label, name, hint, required, options, placeholder, ...r
     </div>
   );
 }
-export function Area({ label, name, hint, required, ...rest }: FieldBase & React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
+export function Area({ label, name, hint, required, optional = "optional", ...rest }: FieldBase & React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
   const id = `${rest.id ?? "f"}-${name}`;
   return (
     <div>
-      <label className="label" htmlFor={id}>{label}{!required && <span className="font-normal text-muted"> (optional)</span>}</label>
+      <label className="label" htmlFor={id}>{label}{!required && optional && <span className="font-normal text-muted"> ({optional})</span>}</label>
       <textarea className="input" rows={4} {...rest} id={id} name={name} required={required} aria-describedby={hint ? `${id}-h` : undefined} />
       {hint && <p id={`${id}-h`} className="mt-1 text-sm text-muted">{hint}</p>}
     </div>

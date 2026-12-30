@@ -6,7 +6,7 @@ const fmt = (v: string | null | undefined, lang: Lang, o: Intl.DateTimeFormatOpt
 
 export const day = (v?: string | null, lang: Lang = "en") => fmt(v, lang, { month: "short", day: "numeric", year: "numeric" });
 export const longDay = (v?: string | null, lang: Lang = "en") => fmt(v, lang, { weekday: "long", month: "long", day: "numeric" });
-export const time = (v?: string | null, lang: Lang = "en") => fmt(v, lang, { hour: "numeric", minute: "2-digit" });
+export const time = (v?: string | null, lang: Lang = "en") => fmt(v, lang, { hour: "numeric", minute: "2-digit" }).replace(/\s/g, "\u00a0");
 export const dayTime = (v?: string | null, lang: Lang = "en") => fmt(v, lang, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 export const money = (v: number | null | undefined, lang: Lang = "en") => new Intl.NumberFormat(LOCALE[lang], { style: "currency", currency: "USD" }).format(v ?? 0);
 

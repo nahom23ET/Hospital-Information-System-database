@@ -1,15 +1,58 @@
 "use server";
-import { Problem, staffAction, type Result } from "@/lib/action";
+import { needProvider, Problem, staffAction, type Result } from "@/lib/action";
 import { isDemoAccount } from "@/lib/demo-accounts";
 
 const PROTECTED = "This is one of the shared demo sign-ins, so it can't be changed. Try another person";
 
 // ---------- appointments ----------
 export async function bookFor(_: Result, fd: FormData) {
-  return staffAction("create_appointments", fd, async (db, f) => {
+  return staffAction("create_appointments", fd, async (db, f, me) => {
     const at = f.date("at", "Time");
-    await db.one("SELECT book_appointment($1, $2, $3, 30)", [f.id("patient", "Patient"), f.id("provider", "Doctor"), at]);
+    const a = await db.one("SELECT book_appointment($1, $2, $3, 30) AS id", [f.id("patient", "Patient"), f.id("provider", "Doctor"), at]);
+    if (f.opt("kind") === "Video") await db.q("INSERT INTO telehealth_sessions (appointment_id, platform, patient_state, outcome) VALUES ($1, 'Video visit', 'IN', 'Scheduled')", [a!.id]);
+    const request = f.optId("request");
+    if (request) {
+      const r = await db.one("UPDATE appointment_requests SET status = 'Booked', appointment_id = $2, handled_by_user_id = $3, handled_at = localtimestamp WHERE request_id = $1 AND status = 'New' RETURNING 1", [request, a!.id, me.userId]);
+      if (!r) throw new Problem("Someone already answered this request");
+      return { go: "/staff/requests?view=done" };
+    }
     return { go: `/staff/appointments?date=${at.slice(0, 10)}` };
+  });
+}
+export async function closeRequest(_: Result, fd: FormData) {
+  return staffAction("create_appointments", fd, async (db, f, me) => {
+    const r = await db.one("UPDATE appointment_requests SET status = 'Closed', handled_note = $2, handled_by_user_id = $3, handled_at = localtimestamp WHERE request_id = $1 AND status = 'New' RETURNING 1", [f.id("id"), f.text("note", "What happened", 255), me.userId]);
+    if (!r) throw new Problem("Someone already answered this request");
+    return "Request closed";
+  });
+}
+export async function startVideo(_: Result, fd: FormData) {
+  return staffAction("create_encounters", fd, async (db, f, me) => {
+    const id = f.id("id");
+    if (me.providerId && !(await db.one("SELECT 1 FROM v_video WHERE appointment_id = $1 AND provider_id = $2", [id, me.providerId]))) throw new Problem("This visit is with another doctor");
+    needProvider(me);
+    await db.one("SELECT start_video($1)", [id]);
+    return "The visit has started";
+  });
+}
+export async function endVideo(_: Result, fd: FormData) {
+  return staffAction("create_encounters", fd, async (db, f, me) => {
+    const r = await db.one("UPDATE telehealth_sessions t SET ended_at = localtimestamp, outcome = 'Completed' FROM appointments a WHERE a.appointment_id = t.appointment_id AND t.appointment_id = $1 AND a.provider_id = $2 AND t.started_at IS NOT NULL AND t.ended_at IS NULL RETURNING 1", [f.id("id"), needProvider(me)]);
+    if (!r) throw new Problem("This visit is not running");
+    return "The visit has ended";
+  });
+}
+export async function grantAccess(_: Result, fd: FormData) {
+  return staffAction("edit_patients", fd, async (db, f, me) => {
+    if (!f.has("checked")) throw new Problem("Check the person's papers first, then tick the box");
+    await db.one("SELECT grant_proxy($1, $2, $3, $4)", [f.text("username", "Portal username", 100), f.id("patient"), f.pick("relationship", ["Parent", "Legal guardian", "Spouse or partner", "Adult child", "Other caregiver"] as const, "Relationship"), me.userId]);
+    return "Access given";
+  });
+}
+export async function removeAccess(_: Result, fd: FormData) {
+  return staffAction("edit_patients", fd, async (db, f) => {
+    if (!(await db.one("UPDATE patient_proxies SET ended_at = localtimestamp WHERE proxy_id = $1 AND ended_at IS NULL RETURNING 1", [f.id("id")]))) throw new Problem("This access has already ended");
+    return "Access removed";
   });
 }
 export async function cancelFor(_: Result, fd: FormData) {

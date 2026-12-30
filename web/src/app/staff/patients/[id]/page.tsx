@@ -7,6 +7,7 @@ import { getT } from "@/lib/i18n";
 import { trends } from "@/lib/chart-data";
 import { conditions, departments, doctors, type Search } from "@/lib/options";
 import { addAllergy, addProblem, admit, endAllergy, endPrescription, updatePatient } from "@/actions/care";
+import { grantAccess, removeAccess } from "@/actions/hospital";
 import { ActionForm, FormDialog } from "@/components/client";
 import { LineChart } from "@/components/charts";
 import { ResultTrend } from "@/components/result-trend";
@@ -57,7 +58,8 @@ export default async function Chart({ params, searchParams }: { params: Promise<
 
 async function Summary({ id, p, me, allergies }: { id: string; p: Awaited<ReturnType<typeof q>>[number]; me: Awaited<ReturnType<typeof staff>>; allergies: Awaited<ReturnType<typeof q>> }) {
   const can = (x: string) => me.perms.has(x);
-  const [problems, vitals, cover, contacts, appts, team, allergens, codes] = await Promise.all([
+  const [access, problems, vitals, cover, contacts, appts, team, allergens, codes] = await Promise.all([
+    q("SELECT * FROM v_live_proxy WHERE patient_id = $1 ORDER BY granted_at", [id]),
     nullIf(can("view_diagnoses"), "SELECT * FROM patient_problems WHERE patient_id = $1 ORDER BY status, onset_date DESC NULLS LAST", id),
     nullIf(can("view_encounters"), "SELECT v.* FROM vital_signs v JOIN encounters e USING (encounter_id) WHERE e.patient_id = $1 ORDER BY recorded_at DESC LIMIT 10", id),
     q("SELECT pi.policy_number, i.payer_name, i.plan_name, pi.is_primary FROM patient_insurance pi JOIN insurance_plans i USING (insurance_id) WHERE patient_id = $1 AND pi.deleted_at IS NULL AND coalesce(expiration_date, current_date) >= current_date ORDER BY is_primary DESC", [id]),
@@ -77,6 +79,8 @@ async function Summary({ id, p, me, allergies }: { id: string; p: Awaited<Return
       {v && <Card title={`Latest vital signs, ${dayTime(v.recorded_at)}`}><Facts cols={3} items={[["Blood pressure", v.systolic_bp && `${v.systolic_bp}/${v.diastolic_bp}`], ["Heart rate", v.heart_rate && `${v.heart_rate} bpm`], ["Temperature", v.temperature && `${v.temperature} °C`], ["Oxygen", v.oxygen_saturation && `${v.oxygen_saturation}%`], ["Breathing rate", v.respiratory_rate], ["Weight", v.weight_kg && `${v.weight_kg} kg`]]} />
         {bp.length > 1 && <div className="mt-5"><LineChart title="Blood pressure" unit="mmHg" series={[{ name: "Upper", points: bp.map((x) => ({ x: dayTime(x.recorded_at), y: Number(x.systolic_bp) })) }, { name: "Lower", points: bp.map((x) => ({ x: dayTime(x.recorded_at), y: Number(x.diastolic_bp) })) }]} /></div>}</Card>}
       <Card title="Contact and cover"><Facts items={[["Phone", p.phone], ["Language", p.preferred_language], ["Blood type", p.abo_group && `${p.abo_group} ${p.rh_factor.toLowerCase()}`], ["Insurance", cover.map((c) => [c.payer_name, c.plan_name].filter(Boolean).join(" ")).join(", ") || "None"], ["Emergency contact", contacts.map((c) => `${c.contact_name} (${c.relationship_to_patient}), ${c.phone}`).join("; ")], ["Care team", team.map((c) => `${c.name}, ${c.care_role}`).join("; ")]]} /></Card>
+      <Card title="Caregivers who can see this record" flush action={can("edit_patients") && <FormDialog small open="Add" title="Give a caregiver access" action={grantAccess} submit="Give access" intro={<Note>They see everything in this record through their own patient portal. A parent's access stops on the 18th birthday.</Note>}><Hidden name="patient" value={id} /><Input label="Their portal username" name="username" required maxLength={100} placeholder="first.last" /><Select label="Relationship" name="relationship" required placeholder="Choose" options={["Parent", "Legal guardian", "Spouse or partner", "Adult child", "Other caregiver"]} /><label className="flex items-start gap-3"><input type="checkbox" name="checked" className="mt-1 size-5" />I checked their ID, and the patient agreed or the law allows it.</label></FormDialog>}>
+        <Table caption="Caregivers" head={["Name", "Relationship", "Since", ""]} empty="Nobody else can see this record." rows={access.map((x) => [<strong key="n">{x.caregiver_name}</strong>, x.relationship, day(x.granted_at), can("edit_patients") && <ActionForm key="e" inline tone="bad" action={removeAccess} submit="Remove" confirm="Remove access?"><Hidden name="id" value={x.proxy_id} /></ActionForm>])} /></Card>
       {can("view_appointments") && <Card title="Coming appointments" flush><Table caption="Coming appointments" head={["When", "Doctor"]} empty="Nothing booked." rows={appts.map((a) => [dayTime(a.appt_datetime), a.provider_name])} /></Card>}
     </div>
   );

@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import type { PoolClient } from "pg";
 import { getSession, type Patient, type Staff } from "./auth";
 import { tx, type Row } from "./db";
+import { getT } from "./i18n";
 
 export type Result = { ok?: string; error?: string; at?: number };
 
@@ -104,11 +105,20 @@ export async function staffAction(perm: string, fd: FormData, work: (db: Db, f: 
   return perform(me.userId, (db) => work(db, new Form(fd), me));
 }
 
-/** Every patient change goes through here. The patient id always comes from the sign-in, never from the form. */
+/**
+ * Every patient change goes through here. The patient id always comes from the sign-in, never from the form.
+ * The form does say whose record was on screen. If the caregiver switched in another tab since then, nothing is saved.
+ */
 export async function patientAction(fd: FormData, work: (db: Db, f: Form, me: Patient) => Promise<string | { go: string }>): Promise<Result> {
   const me = await getSession();
   if (!me || me.kind !== "patient") return { error: "You were signed out. Sign in again", at: Date.now() };
+  if (fd.get("record") !== String(me.patientId)) return { error: (await getT()).t("You switched to another person's record in another window. Reload this page and try again."), at: Date.now() };
   return perform(null, (db) => work(db, new Form(fd), me));
+}
+
+/** For the few forms on the public site, where nobody is signed in. */
+export async function publicAction(fd: FormData, work: (db: Db, f: Form) => Promise<string | { go: string }>): Promise<Result> {
+  return perform(null, (db) => work(db, new Form(fd)));
 }
 
 export function needProvider(me: Staff): number {

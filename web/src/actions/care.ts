@@ -28,7 +28,8 @@ export async function createPatient(_: Result, fd: FormData) {
       [first, last, dob, f.pick("sex", SEX, "Sex"), f.opt("phone", 50), f.pick("language", ["English", "Spanish", "French", "Other"] as const, "Language")]);
     const plan = f.optId("insurance");
     if (plan) await db.q("INSERT INTO patient_insurance (patient_id, insurance_id, policy_number, is_primary, effective_date) VALUES ($1, $2, $3, true, current_date)", [p!.patient_id, plan, f.text("policy", "Policy number", 100)]);
-    return { go: `/staff/patients/${p!.patient_id}` };
+    const request = f.optId("request");
+    return { go: request ? `/staff/appointments/new?request=${request}&patient=${p!.patient_id}` : `/staff/patients/${p!.patient_id}` };
   });
 }
 

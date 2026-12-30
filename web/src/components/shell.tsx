@@ -10,7 +10,7 @@ export type NavItem = { href: string; label: string; icon: keyof typeof ICONS; c
 export type Labels = { menu: string; close: string; signOut: string; display: string; theme: string; light: string; dark: string; system: string; textSize: string; normal: string; large: string; xlarge: string; language: string; skip: string; demo: string; main: string };
 export type Prefs = { theme: string; text: string; lang: string };
 
-export function DisplaySettings({ prefs, t }: { prefs: Prefs; t: Labels }) {
+export function DisplaySettings({ prefs, t, compact }: { prefs: Prefs; t: Labels; compact?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   const choose = (k: keyof Prefs, v: string) => {
     if (k === "theme") {
@@ -35,7 +35,7 @@ export function DisplaySettings({ prefs, t }: { prefs: Prefs; t: Labels }) {
   );
   return (
     <>
-      <button type="button" className="btn btn-plain btn-sm" onClick={() => ref.current?.showModal()} aria-haspopup="dialog"><Settings2 size={18} aria-hidden /><span className="max-sm:sr-only">{t.display}</span></button>
+      <button type="button" className="btn btn-plain btn-sm" onClick={() => ref.current?.showModal()} aria-haspopup="dialog"><Settings2 size={18} aria-hidden /><span className={compact ? "sr-only" : "max-sm:sr-only"}>{t.display}</span></button>
       <dialog ref={ref} aria-labelledby="display-title">
         <div className="flex items-center justify-between border-b border-line px-5 py-4">
           <h2 id="display-title" className="text-xl font-bold">{t.display}</h2>

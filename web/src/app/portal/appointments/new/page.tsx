@@ -9,7 +9,7 @@ import { bookVisit } from "@/actions/portal";
 
 export const metadata: Metadata = { title: "Book an appointment" };
 
-export default async function Book({ searchParams }: { searchParams: Promise<{ department?: string; provider?: string; from?: string }> }) {
+export default async function Book({ searchParams }: { searchParams: Promise<{ department?: string; provider?: string; from?: string; kind?: string }> }) {
   await patient();
   const { t, lang } = await getT();
   const providers = await q("SELECT provider_id, provider_name, specialty, department_name FROM v_provider JOIN departments USING (department_id) WHERE is_active AND specialty NOT IN ('Pathology', 'Radiology')");
