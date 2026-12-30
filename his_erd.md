@@ -501,4 +501,7 @@ erDiagram
   check_ins ||--o{ vital_signs : "checkin_id"
   employees ||--o{ vital_signs : "recorded_by_employee_id"
   api_keys ||--o{ webhook_subscription : "api_key_id"
+  lab_order_items ||--o{ lab_results : "lab_order_id, lab_test_id"
+  payroll_items ||--o{ payroll_item_allowances : "payroll_id, employee_id"
+  payroll_items ||--o{ payroll_item_deductions : "payroll_id, employee_id"
 ```
