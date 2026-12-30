@@ -186,7 +186,7 @@ It also adds a hospital to each department and room, LOINC codes to common lab t
 
 ### Rules the database enforces
 
-- **Medication alerts:** a new order or prescription is checked against the patient's allergies, other drugs, and genetic results. A new allergy or genetic result rechecks current drugs.
+- **Medication alerts:** a new order or prescription is checked against the patient's allergies, other drugs, and genetic results. A new or changed allergy, home medication, or genetic result rechecks current drugs. A contrast allergy also rechecks scans that are waiting.
 - **Blocked until reviewed:** a dose, dispense, or contrast scan is refused while a Major or Contraindicated alert is open. A provider can override it with a reason.
 - **Second check:** high-risk drugs and all transfusions need two different people.
 - **Beds:** one patient per bed, and closing a visit frees the bed.

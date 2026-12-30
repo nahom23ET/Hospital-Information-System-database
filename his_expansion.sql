@@ -1166,6 +1166,7 @@ WHERE h.stopped_on IS NULL OR h.stopped_on > CURDATE();
 DROP FUNCTION IF EXISTS fn_blood_compatible;
 DROP FUNCTION IF EXISTS fn_contract_price;
 DROP PROCEDURE IF EXISTS sp_check_medication_safety;
+DROP PROCEDURE IF EXISTS sp_check_imaging_safety;
 DROP PROCEDURE IF EXISTS sp_recheck_patient_medications;
 DROP PROCEDURE IF EXISTS sp_recheck_all_medications;
 DROP PROCEDURE IF EXISTS sp_require_no_blocking_alerts;
@@ -1245,10 +1246,30 @@ BEGIN
         JOIN medications m ON m.medication_id = v_medication_id
         WHERE g.patient_id = v_patient_id
     ) w
-    ON DUPLICATE KEY UPDATE status = IF(clinical_alerts.status = 'Resolved', 'Open', clinical_alerts.status);
+    ON DUPLICATE KEY UPDATE patient_id = v_patient_id, severity = w.severity, message = w.message,
+        status = IF(clinical_alerts.status = 'Resolved', 'Open', clinical_alerts.status);
 END;;
 
--- Checks everything a patient is taking, such as after a new allergy is recorded.
+-- Raises contrast allergy alerts for one imaging order, or for all of a patient's
+-- waiting orders when p_imaging_order_id is NULL.
+CREATE PROCEDURE sp_check_imaging_safety(IN p_patient_id INT, IN p_imaging_order_id INT)
+INSERT INTO clinical_alerts (patient_id, imaging_order_id, alert_type, alert_key, severity, message)
+SELECT w.patient_id, w.imaging_order_id, 'Contrast allergy', w.alert_key, 'Major', w.message
+FROM (
+    SELECT e.patient_id, io.imaging_order_id, CONCAT('CONTRAST:', pa.allergy_id) AS alert_key,
+           CONCAT('Patient is allergic to contrast dye (', COALESCE(pa.reaction, 'reaction not recorded'), '). This scan uses contrast.') AS message
+    FROM imaging_orders io
+    JOIN encounters e ON e.encounter_id = io.encounter_id
+    JOIN imaging_procedures p ON p.imaging_procedure_id = io.imaging_procedure_id AND p.uses_contrast = 1
+    JOIN patient_allergies pa ON pa.patient_id = e.patient_id AND pa.status = 'Active'
+    JOIN allergies a ON a.allergy_id = pa.allergy_id AND a.allergen_name = 'Contrast Dye'
+    WHERE io.status IN ('Ordered', 'Scheduled')
+      AND (io.imaging_order_id = p_imaging_order_id OR (p_imaging_order_id IS NULL AND e.patient_id = p_patient_id))
+) w
+ON DUPLICATE KEY UPDATE patient_id = w.patient_id, message = w.message,
+    status = IF(clinical_alerts.status = 'Resolved', 'Open', clinical_alerts.status);;
+
+-- Checks everything a patient is taking and any scans waiting, such as after a new allergy is recorded.
 CREATE PROCEDURE sp_recheck_patient_medications(IN p_patient_id INT)
 BEGIN
     DECLARE v_done INT DEFAULT 0;
@@ -1266,6 +1287,7 @@ BEGIN
         SET v_done = 0;
     END LOOP;
     CLOSE c;
+    CALL sp_check_imaging_safety(p_patient_id, NULL);
 END;;
 
 CREATE PROCEDURE sp_recheck_all_medications()
@@ -1445,16 +1467,21 @@ DROP TRIGGER IF EXISTS med_order_safety_update;
 DROP TRIGGER IF EXISTS prescription_safety_insert;
 DROP TRIGGER IF EXISTS prescription_safety_update;
 DROP TRIGGER IF EXISTS allergy_safety_insert;
+DROP TRIGGER IF EXISTS allergy_safety_delete;
 DROP TRIGGER IF EXISTS allergy_safety_update;
 DROP TRIGGER IF EXISTS home_medication_safety_insert;
+DROP TRIGGER IF EXISTS home_medication_safety_update;
+DROP TRIGGER IF EXISTS home_medication_safety_delete;
 DROP TRIGGER IF EXISTS genetic_result_safety_insert;
 DROP TRIGGER IF EXISTS genetic_result_safety_update;
+DROP TRIGGER IF EXISTS genetic_result_safety_delete;
 DROP TRIGGER IF EXISTS dose_check_insert;
 DROP TRIGGER IF EXISTS dose_check_update;
 DROP TRIGGER IF EXISTS dispense_check_insert;
 DROP TRIGGER IF EXISTS dispense_stock_insert;
 DROP TRIGGER IF EXISTS dispense_no_update;
 DROP TRIGGER IF EXISTS imaging_order_safety_insert;
+DROP TRIGGER IF EXISTS imaging_order_safety_update;
 DROP TRIGGER IF EXISTS imaging_study_check_insert;
 DROP TRIGGER IF EXISTS imaging_study_complete_insert;
 DROP TRIGGER IF EXISTS surgical_case_check_insert;
@@ -1516,13 +1543,37 @@ CREATE TRIGGER allergy_safety_update AFTER UPDATE ON patient_allergies FOR EACH 
 BEGIN
     IF NOT (OLD.status <=> NEW.status AND OLD.allergy_id = NEW.allergy_id AND OLD.patient_id = NEW.patient_id) THEN
         UPDATE clinical_alerts SET status = 'Resolved'
-        WHERE status <> 'Resolved' AND patient_id = OLD.patient_id AND alert_key = CONCAT('ALLERGY:', OLD.allergy_id);
+        WHERE status <> 'Resolved' AND patient_id = OLD.patient_id
+          AND alert_key IN (CONCAT('ALLERGY:', OLD.allergy_id), CONCAT('CONTRAST:', OLD.allergy_id));
         CALL sp_recheck_patient_medications(NEW.patient_id);
     END IF;
 END;;
 
+CREATE TRIGGER allergy_safety_delete AFTER DELETE ON patient_allergies FOR EACH ROW
+UPDATE clinical_alerts SET status = 'Resolved'
+WHERE status <> 'Resolved' AND patient_id = OLD.patient_id
+  AND alert_key IN (CONCAT('ALLERGY:', OLD.allergy_id), CONCAT('CONTRAST:', OLD.allergy_id));;
+
 CREATE TRIGGER home_medication_safety_insert AFTER INSERT ON patient_home_medications FOR EACH ROW
 CALL sp_recheck_patient_medications(NEW.patient_id);;
+
+-- Changing or stopping a home medication clears the warnings it caused, then checks again.
+CREATE TRIGGER home_medication_safety_update AFTER UPDATE ON patient_home_medications FOR EACH ROW
+BEGIN
+    DECLARE v_was_taking TINYINT DEFAULT OLD.stopped_on IS NULL OR OLD.stopped_on > CURDATE();
+    DECLARE v_is_taking TINYINT DEFAULT NEW.stopped_on IS NULL OR NEW.stopped_on > CURDATE();
+    IF OLD.medication_id <> NEW.medication_id OR OLD.patient_id <> NEW.patient_id OR v_was_taking <> v_is_taking THEN
+        UPDATE clinical_alerts SET status = 'Resolved'
+        WHERE status <> 'Resolved' AND patient_id = OLD.patient_id
+          AND alert_key = CONCAT('DDI:Home:', OLD.home_medication_id);
+        IF v_is_taking THEN CALL sp_recheck_patient_medications(NEW.patient_id); END IF;
+    END IF;
+END;;
+
+CREATE TRIGGER home_medication_safety_delete AFTER DELETE ON patient_home_medications FOR EACH ROW
+UPDATE clinical_alerts SET status = 'Resolved'
+WHERE status <> 'Resolved' AND patient_id = OLD.patient_id
+  AND alert_key = CONCAT('DDI:Home:', OLD.home_medication_id);;
 
 CREATE TRIGGER genetic_result_safety_insert AFTER INSERT ON patient_genetic_results FOR EACH ROW
 CALL sp_recheck_patient_medications(NEW.patient_id);;
@@ -1535,6 +1586,11 @@ BEGIN
       AND NOT (OLD.gene = NEW.gene AND OLD.phenotype = NEW.phenotype AND OLD.patient_id = NEW.patient_id);
     CALL sp_recheck_patient_medications(NEW.patient_id);
 END;;
+
+CREATE TRIGGER genetic_result_safety_delete AFTER DELETE ON patient_genetic_results FOR EACH ROW
+UPDATE clinical_alerts SET status = 'Resolved'
+WHERE status <> 'Resolved' AND patient_id = OLD.patient_id
+  AND alert_key = CONCAT('GENE:', OLD.gene, ':', OLD.phenotype);;
 
 CREATE TRIGGER dose_check_insert BEFORE INSERT ON medication_administrations FOR EACH ROW
 IF NEW.status = 'Given' THEN CALL sp_check_dose(NEW.med_order_id, NEW.administered_at, NEW.witness_employee_id); END IF;;
@@ -1586,14 +1642,20 @@ CREATE TRIGGER dispense_no_update BEFORE UPDATE ON medication_dispenses FOR EACH
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Dispensing records cannot be changed';;
 
 CREATE TRIGGER imaging_order_safety_insert AFTER INSERT ON imaging_orders FOR EACH ROW
-INSERT INTO clinical_alerts (patient_id, imaging_order_id, alert_type, alert_key, severity, message)
-SELECT e.patient_id, NEW.imaging_order_id, 'Contrast allergy', CONCAT('CONTRAST:', pa.allergy_id), 'Major',
-       CONCAT('Patient is allergic to contrast dye (', COALESCE(pa.reaction, 'reaction not recorded'), '). This scan uses contrast.')
-FROM encounters e
-JOIN imaging_procedures p ON p.imaging_procedure_id = NEW.imaging_procedure_id AND p.uses_contrast = 1
-JOIN patient_allergies pa ON pa.patient_id = e.patient_id AND pa.status = 'Active'
-JOIN allergies a ON a.allergy_id = pa.allergy_id AND a.allergen_name = 'Contrast Dye'
-WHERE e.encounter_id = NEW.encounter_id;;
+CALL sp_check_imaging_safety(NULL, NEW.imaging_order_id);;
+
+CREATE TRIGGER imaging_order_safety_update AFTER UPDATE ON imaging_orders FOR EACH ROW
+BEGIN
+    IF OLD.imaging_procedure_id <> NEW.imaging_procedure_id OR OLD.encounter_id <> NEW.encounter_id
+       OR (OLD.status <> 'Cancelled' AND NEW.status = 'Cancelled') THEN
+        UPDATE clinical_alerts SET status = 'Resolved'
+        WHERE status <> 'Resolved' AND imaging_order_id = NEW.imaging_order_id;
+    END IF;
+    IF OLD.imaging_procedure_id <> NEW.imaging_procedure_id OR OLD.encounter_id <> NEW.encounter_id
+       OR (OLD.status IN ('Completed', 'Cancelled') AND NEW.status IN ('Ordered', 'Scheduled')) THEN
+        CALL sp_check_imaging_safety(NULL, NEW.imaging_order_id);
+    END IF;
+END;;
 
 CREATE TRIGGER imaging_study_check_insert BEFORE INSERT ON imaging_studies FOR EACH ROW
 BEGIN
