@@ -36,6 +36,17 @@ load his_features.sql "after the expansion"
 [ $fail -eq 0 ] || exit 1
 
 equals "120 tables" 120 "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='$DB' AND TABLE_TYPE='BASE TABLE'"
+# The README must state the real numbers.
+readme() {
+  want=$(grep -m1 "^| $1 |" README.md | awk -F'|' '{print $3}' | grep -oE '[0-9]+' | head -1)
+  equals "README: $1" "$want" "SELECT COUNT(*) FROM information_schema.$2='$DB'"
+}
+readme "Total Tables" "TABLES WHERE TABLE_TYPE='BASE TABLE' AND TABLE_SCHEMA"
+readme "Foreign Key Relationships" "REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA"
+readme "Views" "VIEWS WHERE TABLE_SCHEMA"
+readme "Stored Procedures" "ROUTINES WHERE ROUTINE_TYPE='PROCEDURE' AND ROUTINE_SCHEMA"
+readme "Functions" "ROUTINES WHERE ROUTINE_TYPE='FUNCTION' AND ROUTINE_SCHEMA"
+readme "Triggers" "TRIGGERS WHERE TRIGGER_SCHEMA"
 for v in $($MYSQL -N -e "SELECT TABLE_NAME FROM information_schema.VIEWS WHERE TABLE_SCHEMA='$DB'"); do
   out=$($MYSQL -N $DB -e "SELECT COUNT(*) FROM (SELECT * FROM $v) x" 2>&1) && ok "view $v runs" || bad "view $v runs" "$out"
 done

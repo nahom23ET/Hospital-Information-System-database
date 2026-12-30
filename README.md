@@ -32,7 +32,7 @@ The HIS database is the single source of truth for all hospital operational data
 - HR & workforce — employee records, license tracking, scheduling, attendance, timesheets
 - Payroll — configurable allowances and deductions, itemized pay stubs, payroll run management
 - Health system scale — several hospitals, medication safety, imaging, surgery, blood bank, supplies, genetics, and research
-- Security — tables for granular RBAC, patient portal accounts, API keys, webhook subscriptions, sessions, and audit logs
+- Security — tables for role-based access control (RBAC), patient portal accounts, API keys, webhook subscriptions, sessions, and audit logs
 
 ---
 
@@ -40,14 +40,14 @@ The HIS database is the single source of truth for all hospital operational data
 
 | Stat | Value |
 |---|---|
-| Database Engine | MySQL 8.0.45 (InnoDB) |
+| Database Engine | MySQL 8.0 (InnoDB) |
 | Total Tables | 120 (66 original, 54 added by the expansion) |
 | Functional Domains | 6 original, 11 added |
 | Foreign Key Relationships | 236 |
 | Views | 28 |
 | Stored Procedures | 22 |
 | Functions | 9 |
-| Triggers | 171 |
+| Triggers | 176 |
 | Schema Version | 5.0 |
 
 ---
@@ -150,9 +150,9 @@ Full security stack — staff auth, RBAC, patient portal, API keys, webhooks, se
 | Table | Purpose |
 |---|---|
 | `USERS` | Staff user accounts linked to employee records |
-| `ROLES` | Role definitions (admin, clinician, billing, hr, payroll, viewer) |
+| `ROLES` | Role definitions (35 in the sample data, such as Physician, Pharmacist, HR Manager, and Auditor) |
 | `USER_ROLES` | Junction: users to roles |
-| `PERMISSIONS` | Granular permission definitions (e.g. `encounters.write`) |
+| `PERMISSIONS` | Granular permission definitions (e.g. `edit_encounters`) |
 | `ROLE_PERMISSIONS` | Junction: roles to permissions |
 | `USER_SESSIONS` | Staff session tokens with IP, device, and expiry |
 | `AUDIT_LOGS` | Log of changes to 22 core tables (see [Automation & Triggers](#automation--triggers)) |
@@ -198,7 +198,7 @@ It also adds a hospital to each department and room, LOINC codes to common lab t
 
 Rows in the new tables block deletion of the patient or visit they belong to. Set `deleted_at` instead.
 
-### Useful views and procedures
+### Views, procedures and functions
 
 | Name | Description |
 |---|---|
@@ -217,10 +217,16 @@ Rows in the new tables block deletion of the patient or visit they belong to. Se
 | `sp_override_alert(alert_id, provider_id, reason)` | Records why a provider went ahead |
 | `sp_receive_purchase_item(po_item_id, quantity, lot, expires, employee_id)` | Receives goods into stock |
 | `sp_find_compatible_blood(patient_id, component)` | Lists matching blood units |
+| `sp_build_claim_lines(claim_id)` | Itemizes a claim that has no lines yet |
+| `sp_recheck_all_medications()` | Checks every patient's drugs and waiting scans again |
+| `fn_contract_price(insurance_id, code, date)` | The price agreed with an insurer |
+| `fn_blood_compatible(component, donor_abo, donor_rh, patient_abo, patient_rh)` | Whether a blood unit matches a patient |
+
+The other new procedures, `sp_check_dose`, `sp_check_imaging_safety`, `sp_check_medication_safety`, `sp_check_surgical_case`, `sp_recheck_patient_medications`, and `sp_require_no_blocking_alerts`, are used by the triggers.
 
 ### Tests
 
-`tests/run_tests.sh` installs everything on a test server and checks the rules above. GitHub runs it on every pull request. It refuses to run if the database already exists.
+`tests/run_tests.sh` installs everything on a test server and checks the rules above. GitHub runs it on every pull request and every change to `main`. It refuses to run if the database already exists.
 
 ```bash
 MYSQL="mysql -h 127.0.0.1 -u root" MYSQL_PWD=your_test_password tests/run_tests.sh
@@ -232,13 +238,13 @@ MYSQL="mysql -h 127.0.0.1 -u root" MYSQL_PWD=your_test_password tests/run_tests.
 
 ### Prerequisites
 
-- MySQL 8.0.16 or higher
+- MySQL 8.0, version 8.0.16 or later. The tests run on MySQL 8.0; other major versions are untested
 - MySQL Workbench or any MySQL client
 - The `root` account, or another administrator account that also has the `SET_USER_ID` privilege, because the dump creates its views, triggers, and routines as `root@localhost`
 
 ### Installation
 
-From the folder that contains `dump.sql`, run:
+From the folder that contains `dump.sql`, run these in order. On Windows, use Command Prompt, because PowerShell does not support `<`:
 
 ```bash
 mysql -u root -p < dump.sql
@@ -266,7 +272,7 @@ WHERE TABLE_SCHEMA = 'hospital_information_system'
 
 ## Automation & Triggers
 
-The database has 171 triggers. Most of them write the audit log. This table lists the original ones; the expansion's safety rules are listed [above](#rules-the-database-enforces).
+The database has 176 triggers. Most of them write the audit log. This table lists the original ones; the expansion's safety rules are listed [above](#rules-the-database-enforces).
 
 | Trigger | Fires on | What it does |
 |---|---|---|
@@ -292,6 +298,8 @@ SET @app_user_id = 1;  -- a users.user_id
 ---
 
 ## Views & Stored Procedures
+
+These come with the original database and `his_features.sql`. The expansion's are listed [above](#views-procedures-and-functions).
 
 ### Views
 
@@ -355,7 +363,7 @@ This repository contains the database only. The tables below store the security 
 
 ### Staff Authentication
 
-Staff log in via `USERS`, linked one-to-one with `EMPLOYEES`. Credentials are stored as bcrypt hashes. Sessions are tracked in `USER_SESSIONS` with IP address, device info, and a 15-minute JWT expiry with refresh token rotation.
+Each staff account in `USERS` belongs to one record in `EMPLOYEES`. The sample passwords are bcrypt hashes. `USER_SESSIONS` holds each session's IP address, device, and expiry time. The planned design uses JWTs that expire after 15 minutes, with refresh token rotation.
 
 ### RBAC Chain
 
@@ -363,19 +371,19 @@ Staff log in via `USERS`, linked one-to-one with `EMPLOYEES`. Credentials are st
 USERS → USER_ROLES → ROLES → ROLE_PERMISSIONS → PERMISSIONS
 ```
 
-Permissions are granular strings like `patients.read`, `encounters.write`, `payroll.post`. Every API request resolves the full permission set via this chain and returns `403` if insufficient.
+Permissions are granular strings like `view_patients`, `edit_encounters`, `process_payroll`. The application should resolve a user's full permission set through this chain on every request and return `403` if it is insufficient.
 
 ### Patient Portal
 
-Patients authenticate through a separate `PATIENT_ACCOUNTS` / `PATIENT_SESSIONS` system. Portal access is strictly scoped — a patient can only read their own records.
+Patients authenticate through a separate `PATIENT_ACCOUNTS` / `PATIENT_SESSIONS` system. The application must make sure that a patient can only read their own records.
 
 ### API Keys
 
-External systems (lab interfaces, insurance clearinghouses, pharmacy systems) authenticate via `X-API-Key` headers, resolved against the `API_KEYS` table. Keys are stored as hashes, carry role-based permissions via `API_KEY_ROLES`, have per-key rate limits, and have hard expiration dates.
+External systems (lab interfaces, insurance clearinghouses, pharmacy systems) will authenticate with an `X-API-Key` header, checked against the `API_KEYS` table. It stores a hash of each key, its rate limit, and its expiry date. `API_KEY_ROLES` gives a key its roles.
 
 ### Webhook Events
 
-External systems subscribe via `WEBHOOK_SUBSCRIPTION`. On state changes, the API layer sends signed `POST` requests with HMAC-verified payloads. Supported events include:
+`WEBHOOK_SUBSCRIPTION` stores which events an external system wants to hear about. The planned API will send signed `POST` requests with HMAC-verified payloads. Planned events include:
 
 ```
 encounter.created        encounter.closed
@@ -391,11 +399,11 @@ employee.created         payroll.posted
 
 ## API Integration
 
-This is the planned API design. The API is not part of this repository. It is a RESTful API over HTTPS with JSON payloads.
+This is the planned API design. The API is not part of this repository. It will be a RESTful API over HTTPS with JSON payloads.
 
 - **Rate limits:** 1,000 req/min for staff · configurable per API key · 100 req/min for patient portal
 - **Pagination:** all list endpoints support `?page`, `?per_page`, `?sort`, `?order`
-- **Audit:** all write operations (`POST`, `PUT`, `PATCH`, `DELETE`) are logged automatically via middleware
+- **Audit:** all write operations (`POST`, `PUT`, `PATCH`, `DELETE`) will be logged by middleware, in addition to the database's own audit triggers
 
 API endpoint groups: Authentication, Patient Management, Patient Portal, Check-In, Appointments, Encounters, Clinical Documentation, Medication Orders, Lab Orders & Results, Billing & Claims, HR & Scheduling, Payroll.
 
@@ -406,14 +414,15 @@ API endpoint groups: Authentication, Patient Management, Patient Portal, Check-I
 
 | File | Description |
 |---|---|
-| `dump.sql` | Full MySQL dump of the current database (v4 schema + sample data) |
+| `dump.sql` | MySQL dump of the original database (66 tables and sample data) |
 | `his_features.sql` | Room status, audit logging, and the `v_` views and `sp_` procedures. Run after `dump.sql` |
 | `his_sample_data_corrections.sql` | Fixes mistakes in the sample data. Run after `his_features.sql` |
 | `his_expansion.sql` | The health system expansion. Run after `his_sample_data_corrections.sql` |
 | `his_expansion_sample_data.sql` | Made-up sample data for the expansion. Optional |
-| `his_erd.md` | Mermaid ERD source — the 66 original tables and 110 relationships |
+| `his_erd.md` | Diagram of the 66 original tables and their 110 relationships |
 | `his_erd_expansion.md` | Diagrams of the 54 added tables, by area |
 | `tests/run_tests.sh` | Installs everything on a test server and checks the rules |
-| `business_requirements_v4.docx` | Business & Technical Requirements Document v4.0 |
+| `.github/workflows/test.yml` | Runs the tests on GitHub |
+| `business_requirements_v5.docx` | Business & Technical Requirements Document v5.0, including what the database leaves to the application |
 
 ---
