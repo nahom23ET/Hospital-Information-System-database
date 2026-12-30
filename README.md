@@ -42,10 +42,10 @@ The HIS database is the single source of truth for all hospital operational data
 | Total Tables | 66 |
 | Functional Domains | 6 |
 | Foreign Key Relationships | 110 |
-| Views | 7 |
-| Stored Procedures | 5 |
+| Views | 12 |
+| Stored Procedures | 10 |
 | Functions | 7 |
-| Triggers | 10 |
+| Triggers | 76 |
 | Schema Version | 4.0 |
 
 ---
@@ -153,7 +153,7 @@ Full security stack — staff auth, RBAC, patient portal, API keys, webhooks, se
 | `PERMISSIONS` | Granular permission definitions (e.g. `encounters.write`) |
 | `ROLE_PERMISSIONS` | Junction: roles to permissions |
 | `USER_SESSIONS` | Staff session tokens with IP, device, and expiry |
-| `AUDIT_LOGS` | Log of key insert events (see [Automation & Triggers](#automation--triggers)) |
+| `AUDIT_LOGS` | Log of changes to 22 core tables (see [Automation & Triggers](#automation--triggers)) |
 | `API_KEYS` | External system API keys (hashed, rate-limited, expiring) |
 | `API_KEY_ROLES` | Junction: multi-role assignments per API key |
 | `WEBHOOK_SUBSCRIPTION` | Outbound event subscriptions for external systems |
@@ -166,7 +166,7 @@ Full security stack — staff auth, RBAC, patient portal, API keys, webhooks, se
 
 - MySQL 8.0.16 or higher
 - MySQL Workbench or any MySQL client
-- An account allowed to create databases, triggers, and routines (such as `root`)
+- The `root` account, or another administrator account that also has the `SET_USER_ID` privilege, because the dump creates its views, triggers, and routines as `root@localhost`
 
 ### Installation
 
@@ -174,9 +174,10 @@ From the folder that contains `dump.sql`, run:
 
 ```bash
 mysql -u root -p < dump.sql
+mysql -u root -p < his_features.sql
 ```
 
-The dump creates the `hospital_information_system` database itself, then loads the tables, sample data, views, triggers, functions, and procedures.
+The dump creates the `hospital_information_system` database itself, then loads the tables, sample data, and the original views, triggers, functions, and procedures. `his_features.sql` adds room status updates, audit logging, and the views and procedures whose names start with `v_` and `sp_`. It can be run again safely.
 
 > **Warning:** the dump drops and recreates its tables. If you already have a `hospital_information_system` database, back it up first.
 
@@ -194,7 +195,7 @@ WHERE TABLE_SCHEMA = 'hospital_information_system'
 
 ## Automation & Triggers
 
-The database has 10 triggers:
+The database has 76 triggers. Most of them write the audit log.
 
 | Trigger | Fires on | What it does |
 |---|---|---|
@@ -203,11 +204,19 @@ The database has 10 triggers:
 | `medication_order_charge_trigger` | Insert on `MEDICATION_ORDERS` | Adds a 50.00 medication charge |
 | `inpatient_room_charge_trigger` | Insert on `ENCOUNTERS` | Adds a 500.00 room charge for inpatient encounters |
 | `encounter_close_discharge_trigger` | Update on `ENCOUNTERS` | Fills in the discharge time when an encounter is closed |
-| `claim_audit_trigger` | Insert on `CLAIMS` | Records the new claim in `AUDIT_LOGS` |
-| `payment_audit_trigger` | Insert on `PAYMENTS` | Records the new payment in `AUDIT_LOGS` |
-| `lab_order_audit_trigger` | Insert on `LAB_ORDERS` | Records the new lab order in `AUDIT_LOGS` |
-| `user_account_audit_trigger` | Insert on `USERS` | Records the new staff account in `AUDIT_LOGS` |
-| `patient_account_audit_trigger` | Insert on `PATIENT_ACCOUNTS` | Records the new portal account in `AUDIT_LOGS` |
+| `encounter_room_insert_trigger`, `encounter_room_update_trigger`, `encounter_room_delete_trigger` | Changes to `ENCOUNTERS` | Marks a room Occupied while an open encounter uses it, otherwise Available. Rooms under Maintenance are left alone |
+| `audit_<table>_insert`, `_update`, `_delete` | Changes to 22 core tables | Records the change in `AUDIT_LOGS` with before and after values |
+| `audit_logs_no_update`, `audit_logs_no_delete` | Changes to `AUDIT_LOGS` | Refuses edits and deletes |
+
+**Audited tables:** patients, patient accounts, allergies and insurance, appointments, encounters, diagnoses, procedures, clinical notes, prescriptions, medication orders, lab orders and results, charges, claims, payments, payroll and payroll items, employees, users, user roles, and role permissions.
+
+To record who made a change, set the staff user in the same connection first:
+
+```sql
+SET @app_user_id = 1;  -- a users.user_id
+```
+
+**Limits:** password hashes are never copied into the log. MySQL does not run triggers for rows removed by a foreign key cascade, so those are not logged. A database administrator can still remove the triggers or truncate the log.
 
 ---
 
@@ -224,10 +233,15 @@ The database has 10 triggers:
 | `open_encounters_view` | Encounters that are still open |
 | `patient_insurance_view` | Patients with their insurance plans |
 | `payroll_summary` | Payroll items with employee names |
+| `v_encounter_summary` | Encounters with patient, provider, department and room, plus diagnosis and procedure counts |
+| `v_claim_status` | Claims with insurance plan, completed payments and balance |
+| `v_payroll_detail` | Payroll items with itemized allowances and deductions |
+| `v_provider_schedule` | Providers with their shifts |
+| `v_lab_results_with_flags` | Lab results, marking those out of range |
 
 ### Stored Procedures
 
-Each procedure takes a patient ID, for example `CALL patient_visit_report(1);`.
+These procedures take a patient ID, for example `CALL patient_visit_report(1);`:
 
 | Procedure | Description |
 |---|---|
@@ -236,6 +250,19 @@ Each procedure takes a patient ID, for example `CALL patient_visit_report(1);`.
 | `patient_clinical_notes_history` | A patient's clinical notes |
 | `patient_lab_history` | A patient's lab history |
 | `claim_summary_report` | A patient's claims |
+
+These procedures change data:
+
+| Procedure | Description |
+|---|---|
+| `sp_create_encounter_from_checkin(checkin_id, encounter_type, room_id)` | Opens an encounter from a check-in |
+| `sp_close_encounter(encounter_id, discharge_disposition)` | Closes an encounter, records the discharge time and frees the room |
+| `sp_submit_claim(encounter_id, insurance_id)` | Totals the encounter's charges into a new claim. Pass `NULL` to use the patient's primary or only plan |
+| `sp_generate_payroll(ref_no, date_from, date_to, pay_type)` | Creates a Draft payroll run for all active employees |
+
+`sp_refresh_room_status(room_id)` is used by the room triggers.
+
+In `sp_generate_payroll`, `base_salary` is treated as the pay for one period, hourly pay comes from approved timesheets with overtime at 1.5 times the rate, and percentages apply to base pay.
 
 ### Functions
 
@@ -309,6 +336,7 @@ API endpoint groups: Authentication, Patient Management, Patient Portal, Check-I
 | File | Description |
 |---|---|
 | `dump.sql` | Full MySQL dump of the current database (v4 schema + sample data) |
+| `his_features.sql` | Room status, audit logging, and the `v_` views and `sp_` procedures. Run after `dump.sql` |
 | `his_erd.md` | Mermaid ERD source — all 66 tables and 110 relationships |
 | `business_requirements_v4.docx` | Business & Technical Requirements Document v4.0 |
 
