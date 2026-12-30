@@ -3,11 +3,13 @@ import { notFound } from "next/navigation";
 import { staff } from "@/lib/auth";
 import { one, q } from "@/lib/db";
 import { age, day, dayTime, frequency, route, today } from "@/lib/format";
+import { getT } from "@/lib/i18n";
 import { trends } from "@/lib/chart-data";
 import { conditions, departments, doctors, type Search } from "@/lib/options";
 import { addAllergy, addProblem, admit, endAllergy, endPrescription, updatePatient } from "@/actions/care";
 import { ActionForm, FormDialog } from "@/components/client";
 import { LineChart } from "@/components/charts";
+import { ResultTrend } from "@/components/result-trend";
 import { Card, Empty, Facts, Hidden, Input, Note, PageHead, Pair, Select, Stack, Status, Table, Tabs } from "@/components/ui";
 
 export const metadata = { title: "Patient chart" };
@@ -108,10 +110,11 @@ async function Results({ id, genes }: { id: string; genes: boolean }) {
     nullIf(genes, "SELECT * FROM patient_genetic_results WHERE patient_id = $1", id),
   ]);
   const lines = trends(labs, "en");
+  const { t, lang } = await getT();
   return (
     <Stack>
       {lines.length > 0 && <div className="grid gap-5 lg:grid-cols-2">{lines.map((l) => <Card key={l.name}><LineChart title={l.name} unit={l.unit} band={l.band} series={[{ name: l.name, points: l.points }]} /></Card>)}</div>}
-      <Card title="Lab results" flush><Table caption="Lab results" head={["When", "Test", "Result", "Usual range", "Flag"]} rows={labs.map((l) => [dayTime(l.result_datetime), l.test_name, <strong key="r" className="num">{l.result_value} {l.unit}</strong>, l.reference_range, <Status key="f" value={l.flag} />])} /></Card>
+      <Card title="Lab results" flush><Table caption="Lab results" head={["When", "Test", "Result", "Usual range", "Flag"]} rows={labs.map((l) => [dayTime(l.result_datetime), <ResultTrend key="t" row={l} all={labs} t={t} lang={lang} />, <strong key="r" className="num">{l.result_value} {l.unit}</strong>, l.reference_range, <Status key="f" value={l.flag} />])} /></Card>
       <Card title="Scans">{scans.length ? <ul className="grid gap-4">{scans.map((s) => <li key={s.imaging_order_id}><div className="flex flex-wrap items-center gap-2"><strong>{s.procedure_name}</strong><Status value={s.is_critical ? "Severe" : s.status} label={s.is_critical ? "Critical" : undefined} /><span className="text-muted">{day(s.ordered_at)}</span></div>{s.impression && <p className="mt-1 max-w-prose"><strong>Conclusion:</strong> {s.impression}</p>}{s.findings && <p className="max-w-prose text-muted">{s.findings}</p>}</li>)}</ul> : <Empty>No scans.</Empty>}</Card>
       {genes && gene.length > 0 && <Card title="Genetic results" flush><Table caption="Genetic results" head={["Gene", "Type", "Meaning", "Reported"]} rows={gene.map((g) => [g.gene, g.genotype, g.phenotype, day(g.reported_on)])} /></Card>}
     </Stack>

@@ -2,9 +2,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { staff } from "@/lib/auth";
 import { one, q } from "@/lib/db";
+import { getT } from "@/lib/i18n";
 import { addDays, dayTime, frequency, route, today } from "@/lib/format";
 import { conditions, doctors, medications } from "@/lib/options";
 import { addDiagnosis, addProcedure, amendNote, changeOrder, closeVisit, orderLab, orderScan, recordVitals, refer, signNote, writeNote } from "@/actions/care";
+import { ResultTrend } from "@/components/result-trend";
 import { ActionForm, FormDialog } from "@/components/client";
 import { MedicationForm } from "@/components/med-forms";
 import { Area, Card, Empty, Facts, Hidden, Input, Note, PageHead, Pair, Select, Stack, Status, Table } from "@/components/ui";
@@ -22,8 +24,9 @@ export default async function Visit({ params }: { params: Promise<{ id: string }
      LEFT JOIN rooms r ON r.room_id = e.room_id LEFT JOIN bed_assignments ba ON ba.encounter_id = e.encounter_id AND ba.released_at IS NULL LEFT JOIN beds b USING (bed_id)
      WHERE e.encounter_id = $1 AND e.deleted_at IS NULL`, [id]);
   if (!v) notFound();
+  const { t, lang } = await getT();
   const open = v.status === "Open", can = (p: string) => me.perms.has(p), doctor = me.providerId !== null;
-  const [allergies, vitals, notes, dx, procs, orders, rx, labs, scans, referrals, meds, codes, types, tests, scanKinds, cpts, alerts, docs] = await Promise.all([
+  const [allergies, vitals, notes, dx, procs, orders, rx, labs, scans, referrals, meds, codes, types, tests, scanKinds, cpts, alerts, docs, past] = await Promise.all([
     q("SELECT al.allergen_name FROM patient_allergies pa JOIN allergies al USING (allergy_id) WHERE patient_id = $1 AND status = 'Active'", [v.patient_id]),
     q("SELECT * FROM vital_signs WHERE encounter_id = $1 ORDER BY recorded_at DESC LIMIT 12", [id]),
     can("view_clinical_notes") ? q("SELECT n.*, nt.note_type_name, v.provider_name, (SELECT count(*) FROM clinical_note_amendments a WHERE a.note_id = n.note_id) AS changes FROM clinical_notes n LEFT JOIN note_types nt USING (note_type_id) LEFT JOIN v_provider v ON v.provider_id = n.provider_id WHERE encounter_id = $1 ORDER BY created_at DESC", [id]) : none,
@@ -31,7 +34,7 @@ export default async function Visit({ params }: { params: Promise<{ id: string }
     q("SELECT * FROM procedures WHERE encounter_id = $1 ORDER BY procedure_datetime", [id]),
     can("view_medications") ? q("SELECT o.*, m.med_name, m.strength, (SELECT max(administered_at) FROM medication_administrations a WHERE a.med_order_id = o.med_order_id AND a.status = 'Given') AS last FROM medication_orders o JOIN medications m USING (medication_id) WHERE encounter_id = $1 ORDER BY (o.status = 'Active') DESC, start_datetime DESC", [id]) : none,
     can("view_medications") ? q("SELECT p.*, m.med_name, m.strength FROM prescriptions p JOIN medications m USING (medication_id) WHERE encounter_id = $1 ORDER BY prescribed_date DESC", [id]) : none,
-    can("view_lab_results") ? q("SELECT o.lab_order_id, o.status, o.order_datetime, t.test_name, t.unit, t.reference_range, r.result_value, r.flag FROM lab_orders o JOIN lab_order_items i USING (lab_order_id) JOIN lab_tests t USING (lab_test_id) LEFT JOIN lab_results r ON r.lab_order_id = o.lab_order_id AND r.lab_test_id = i.lab_test_id WHERE encounter_id = $1 ORDER BY order_datetime DESC, test_name", [id]) : none,
+    can("view_lab_results") ? q("SELECT o.lab_order_id, o.status, o.order_datetime, t.lab_test_id, t.test_name, t.unit, t.reference_range, r.lab_result_id, r.result_datetime, r.result_value, r.flag FROM lab_orders o JOIN lab_order_items i USING (lab_order_id) JOIN lab_tests t USING (lab_test_id) LEFT JOIN lab_results r ON r.lab_order_id = o.lab_order_id AND r.lab_test_id = i.lab_test_id WHERE encounter_id = $1 ORDER BY order_datetime DESC, test_name", [id]) : none,
     can("view_lab_results") ? q("SELECT o.*, ip.procedure_name, r.impression, r.is_critical FROM imaging_orders o JOIN imaging_procedures ip USING (imaging_procedure_id) LEFT JOIN imaging_studies s USING (imaging_order_id) LEFT JOIN imaging_reports r USING (imaging_study_id) WHERE encounter_id = $1 ORDER BY ordered_at DESC", [id]) : none,
     q("SELECT r.*, v.provider_name FROM referrals r LEFT JOIN v_provider v ON v.provider_id = r.referred_to_provider_id WHERE encounter_id = $1 AND r.deleted_at IS NULL", [id]),
     can("prescribe_medications") && doctor ? medications() : none, can("add_diagnoses") ? conditions() : none,
@@ -41,6 +44,7 @@ export default async function Visit({ params }: { params: Promise<{ id: string }
     can("add_procedures") ? q("SELECT DISTINCT cpt_code || '|' || description AS value, description || ' (' || cpt_code || ')' AS label FROM procedures WHERE cpt_code IS NOT NULL ORDER BY 2") : none,
     can("view_alerts") ? q("SELECT * FROM clinical_alerts WHERE patient_id = $1 AND status = 'Open'", [v.patient_id]) : none,
     doctor ? doctors() : none,
+    can("view_lab_results") ? q("SELECT r.*, t.unit FROM lab_results r JOIN lab_tests t USING (lab_test_id) JOIN lab_orders o USING (lab_order_id) JOIN encounters e USING (encounter_id) WHERE e.patient_id = $1", [v.patient_id]) : none,
   ]);
   const allergyNames = allergies.map((a) => a.allergen_name as string), visit = <Hidden name="visit" value={id} />, name = `${v.first_name} ${v.last_name}`;
   return (
@@ -74,7 +78,7 @@ export default async function Visit({ params }: { params: Promise<{ id: string }
 
         {can("view_lab_results") && <Card title="Labs and scans" flush action={<>{open && doctor && can("order_labs") && <FormDialog small open="Order labs" title="Order lab tests" action={orderLab} submit="Order">{visit}<fieldset><legend className="label">Tests</legend><div className="grid gap-x-4 sm:grid-cols-2">{tests.map((x) => <label key={x.lab_test_id} className="flex min-h-11 items-center gap-2"><input type="checkbox" name="tests" value={x.lab_test_id} className="size-5" />{x.test_name}</label>)}</div></fieldset></FormDialog>}
           {open && doctor && can("order_imaging") && <FormDialog small open="Order scan" title="Order a scan" action={orderScan} submit="Order">{visit}<Select label="Scan" name="scan" required placeholder="Choose" options={scanKinds as never} /><Select label="How soon" name="priority" required defaultValue="Routine" options={["Routine", "Urgent", "STAT"]} /><Input label="Reason" name="reason" required maxLength={255} /></FormDialog>}</>}>
-          <Table caption="Labs and scans" head={["Test", "Result", "Usual range", "Status"]} empty="Nothing ordered." rows={[...labs.map((l) => [<><strong>{l.test_name}</strong> <span className="block text-sm text-muted">{dayTime(l.order_datetime)}</span></>, l.result_value ? `${l.result_value} ${l.unit ?? ""}` : "Waiting", l.reference_range, <Status key="s" value={l.flag ?? l.status} />]), ...scans.map((s) => [<><strong>{s.procedure_name}</strong> <span className="block text-sm text-muted">{dayTime(s.ordered_at)}</span></>, s.impression ?? "Waiting", "", <Status key="s" value={s.is_critical ? "Severe" : s.status} label={s.is_critical ? "Critical" : undefined} />])]} /></Card>}
+          <Table caption="Labs and scans" head={["Test", "Result", "Usual range", "Status"]} empty="Nothing ordered." rows={[...labs.map((l) => [<>{l.result_value ? <ResultTrend row={l} all={past} t={t} lang={lang} /> : <strong>{l.test_name}</strong>} <span className="block text-sm text-muted">{dayTime(l.order_datetime)}</span></>, l.result_value ? `${l.result_value} ${l.unit ?? ""}` : "Waiting", l.reference_range, <Status key="s" value={l.flag ?? l.status} />]), ...scans.map((s) => [<><strong>{s.procedure_name}</strong> <span className="block text-sm text-muted">{dayTime(s.ordered_at)}</span></>, s.impression ?? "Waiting", "", <Status key="s" value={s.is_critical ? "Severe" : s.status} label={s.is_critical ? "Critical" : undefined} />])]} /></Card>}
 
         {can("view_clinical_notes") && <Card title="Notes" action={can("create_clinical_notes") && <FormDialog small tone="primary" open="Write a note" title="Write a note" action={writeNote} submit="Save">{visit}<Pair><Select label="Kind of note" name="type" required placeholder="Choose" options={types as never} /><Input label="Title" name="title" maxLength={150} /></Pair><Area label="Note" name="text" required rows={8} />{doctor ? <label className="flex min-h-11 items-center gap-2 font-semibold"><input type="checkbox" name="sign" className="size-5" />Sign it now</label> : <Note>Your note goes to the visit&apos;s doctor, who signs it.</Note>}</FormDialog>}>
           {notes.length ? <ul className="grid gap-5">{notes.map((n) => <li key={n.note_id}>

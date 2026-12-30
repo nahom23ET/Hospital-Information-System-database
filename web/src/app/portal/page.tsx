@@ -3,6 +3,7 @@ import { patient } from "@/lib/auth";
 import { one, q } from "@/lib/db";
 import { getT } from "@/lib/i18n";
 import { day, frequency, longDay, money, time, today } from "@/lib/format";
+import { ResultTrend } from "@/components/result-trend";
 import { Badge, Card, Hidden, PageHead, Stack, Stat, Status, Area } from "@/components/ui";
 import { FormDialog } from "@/components/client";
 import { checkInOnline } from "@/actions/portal";
@@ -15,8 +16,8 @@ export default async function PortalHome() {
          FROM appointments a JOIN v_provider v USING (provider_id) LEFT JOIN departments d ON d.department_id = a.department_id
          WHERE a.patient_id = $1 AND a.status = 'Scheduled' AND a.appt_datetime >= current_date ORDER BY appt_datetime LIMIT 1`, [me.patientId]),
     one("SELECT coalesce(sum(patient_owes), 0) AS owes, count(*) FILTER (WHERE patient_owes > 0) AS n FROM v_claim_balance WHERE patient_id = $1", [me.patientId]),
-    q(`SELECT r.lab_result_id, lt.test_name, lt.unit, r.result_value, r.flag, r.result_datetime FROM lab_results r JOIN lab_orders o USING (lab_order_id) JOIN encounters e USING (encounter_id) JOIN lab_tests lt USING (lab_test_id)
-       WHERE e.patient_id = $1 ORDER BY r.result_datetime DESC LIMIT 4`, [me.patientId]),
+    q(`SELECT r.lab_result_id, r.lab_test_id, lt.test_name, lt.unit, lt.reference_range, r.result_value, r.flag, r.result_datetime FROM lab_results r JOIN lab_orders o USING (lab_order_id) JOIN encounters e USING (encounter_id) JOIN lab_tests lt USING (lab_test_id)
+       WHERE e.patient_id = $1 ORDER BY r.result_datetime DESC, 1`, [me.patientId]),
     q("SELECT p.prescription_id, m.med_name, m.strength, p.dose, p.frequency FROM prescriptions p JOIN medications m USING (medication_id) WHERE p.patient_id = $1 AND p.status = 'Active' AND (p.end_date IS NULL OR p.end_date >= current_date) ORDER BY 1 DESC LIMIT 5", [me.patientId]),
     one("SELECT count(*) AS n FROM patient_messages WHERE patient_id = $1 AND sent_by = 'Provider' AND read_at IS NULL", [me.patientId]),
   ]);
@@ -49,9 +50,9 @@ export default async function PortalHome() {
         </div>
         <div className="grid gap-5 lg:grid-cols-2">
           <Card title={t("Latest test results")} action={<Link className="link" href="/portal/results">{t("See all")}</Link>}>
-            {labs.length ? <ul className="grid gap-3">{labs.map((r) => (
-              <li key={r.lab_result_id} className="flex items-start justify-between gap-3">
-                <span><span className="font-semibold">{r.test_name}</span><span className="block text-sm text-muted">{day(r.result_datetime, lang)}</span></span>
+            {labs.length ? <ul className="grid gap-3">{labs.slice(0, 4).map((r) => (
+              <li key={r.lab_result_id} className="relative flex items-start justify-between gap-3">
+                <span><ResultTrend row={r} all={labs} t={t} lang={lang} /><span className="block text-sm text-muted">{day(r.result_datetime, lang)}</span></span>
                 <span className="text-right"><span className="num block font-semibold">{r.result_value} <span className="font-normal text-muted">{r.unit}</span></span><Status value={r.flag} label={t(r.flag ?? "")} /></span>
               </li>))}</ul> : <p className="text-muted">{t("No test results yet.")}</p>}
           </Card>

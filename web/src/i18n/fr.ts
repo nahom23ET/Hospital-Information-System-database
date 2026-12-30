@@ -392,4 +392,11 @@ export const fr: Record<string, string> = {
   "Oncology": "Oncologie",
   "Orthopedics": "Orthopédie",
   "Pediatrics": "Pédiatrie",
+  "show graph": "afficher le graphique",
+  "Up {n} since {d}": "Hausse de {n} depuis le {d}",
+  "Down {n} since {d}": "Baisse de {n} depuis le {d}",
+  "No change since {d}": "Aucun changement depuis le {d}",
+  "This is the first result for this test. The line will grow with the next one.": "C'est le premier résultat pour ce test. La ligne s'allongera avec le prochain.",
+  "This test is reported in words, so here are the results as a list.": "Ce test est rendu en mots, voici donc les résultats sous forme de liste.",
+  "Choose a result to see how it has changed.": "Choisissez un résultat pour voir son évolution.",
 };

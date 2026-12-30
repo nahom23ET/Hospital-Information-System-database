@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 
-export type Point = { x: string; y: number };
+/** `at` is the moment in milliseconds. With it, points sit at their true distance in time. */
+export type Point = { x: string; y: number; at?: number };
 export type Series = { name: string; points: Point[] };
 const INK = ["var(--s1)", "var(--s2)"];
 
@@ -14,8 +15,8 @@ function ticks(min: number, max: number) {
 }
 
 /** Line chart for one measure. `band` shades the normal range. */
-export function LineChart({ title, unit = "", series, band, tableLabel = "Show as a table", normalLabel = "Normal range", dateLabel = "Date" }: {
-  title: string; unit?: string; series: Series[]; band?: [number, number]; tableLabel?: string; normalLabel?: string; dateLabel?: string;
+export function LineChart({ title, unit = "", series, band, tableLabel = "Show as a table", normalLabel = "Normal range", dateLabel = "Date", min = 2, mark }: {
+  title: string; unit?: string; series: Series[]; band?: [number, number]; tableLabel?: string; normalLabel?: string; dateLabel?: string; min?: number; mark?: number;
 }) {
   const [at, setAt] = useState<number | null>(null);
   // Drawn at its real width, so the axis text stays readable on every screen.
@@ -28,18 +29,20 @@ export function LineChart({ title, unit = "", series, band, tableLabel = "Show a
     return () => o.disconnect();
   }, []);
   const xs = series[0]?.points.map((p) => p.x) ?? [];
-  if (xs.length < 2) return null;
+  if (xs.length < min) return null;
   const H = 210, L = 44, R = 14, T = 12, B = 28;
   const all = series.flatMap((s) => s.points.map((p) => p.y)).concat(band ?? []);
   const t = ticks(Math.min(...all), Math.max(...all));
   const lo = t[0], hi = t[t.length - 1];
-  const X = (i: number) => L + (i * (W - L - R)) / (xs.length - 1);
+  const when = series[0].points.map((p) => p.at ?? NaN);
+  const span = when[xs.length - 1] - when[0];
+  const X = (i: number) => L + (W - L - R) * (xs.length === 1 ? 0.5 : span > 0 ? (when[i] - when[0]) / span : i / (xs.length - 1));
   const Y = (v: number) => T + ((hi - v) * (H - T - B)) / (hi - lo);
   const last = xs.length - 1;
   const move = (e: React.PointerEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     const px = ((e.clientX - r.left) / r.width) * W;
-    setAt(Math.max(0, Math.min(last, Math.round(((px - L) / (W - L - R)) * last))));
+    setAt(xs.reduce((best, _, i) => (Math.abs(X(i) - px) < Math.abs(X(best) - px) ? i : best), 0));
   };
   return (
     <figure>
@@ -51,11 +54,12 @@ export function LineChart({ title, unit = "", series, band, tableLabel = "Show a
         </span>
       </figcaption>
       <p className="h-6 text-sm num text-muted" aria-hidden>{at !== null && `${xs[at]}: ${series.map((s) => `${series.length > 1 ? s.name + " " : ""}${s.points[at].y}`).join(", ")} ${unit}`}</p>
-      <svg ref={svg} viewBox={`0 0 ${W} ${H}`} height={H} className="block h-52 w-full touch-pan-y" role="img" aria-label={`${title}. ${series.map((s) => `${s.name}: ${s.points[0].y} to ${s.points[last].y} ${unit}`).join(". ")}`} onPointerMove={move} onPointerLeave={() => setAt(null)}>
+      <svg ref={svg} viewBox={`0 0 ${W} ${H}`} height={H} className="block h-52 w-full touch-pan-y" role="img" aria-label={`${title}. ${series.map((s) => `${s.name}: ${last ? `${s.points[0].y} to ` : ""}${s.points[last].y} ${unit}`).join(". ")}`} onPointerMove={move} onPointerLeave={() => setAt(null)}>
         {band && <rect x={L} width={W - L - R} y={Y(Math.min(band[1], hi))} height={Math.max(0, Y(Math.max(band[0], lo)) - Y(Math.min(band[1], hi)))} fill="var(--good-soft)" />}
         {t.map((v) => <g key={v}><line x1={L} x2={W - R} y1={Y(v)} y2={Y(v)} stroke="var(--grid)" /><text x={L - 8} y={Y(v) + 4} textAnchor="end" fontSize="13" fill="var(--muted)">{v.toLocaleString("en-US")}</text></g>)}
-        <text x={L} y={H - 6} fontSize="13" fill="var(--muted)">{xs[0]}</text>
-        <text x={W - R} y={H - 6} fontSize="13" fill="var(--muted)" textAnchor="end">{xs[last]}</text>
+        <text x={last ? L : X(0)} y={H - 6} fontSize="13" fill="var(--muted)" textAnchor={last ? "start" : "middle"}>{xs[0]}</text>
+        {last > 0 && <text x={W - R} y={H - 6} fontSize="13" fill="var(--muted)" textAnchor="end">{xs[last]}</text>}
+        {mark !== undefined && <circle cx={X(mark)} cy={Y(series[0].points[mark].y)} r={9} fill="none" stroke={INK[0]} strokeWidth="2" />}
         {at !== null && <line x1={X(at)} x2={X(at)} y1={T} y2={H - B} stroke="var(--field)" />}
         {series.map((s, i) => (
           <g key={s.name}>

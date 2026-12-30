@@ -128,8 +128,42 @@ DO $$ DECLARE r record; c int; BEGIN
     UPDATE payments SET payment_datetime = current_date - r.ago + 9 + time '11:00' WHERE claim_id = c;
   END LOOP;
 END $$;
-UPDATE lab_results SET result_value = '138', flag = 'Normal' WHERE lab_test_id = 23 AND result_value = '5.9';
-UPDATE lab_results SET result_value = '4.3', flag = 'Normal' WHERE lab_test_id = 24 AND result_value = '6.1';
+-- ---------- lab results ----------
+-- Tests that are not finished have no result yet, and every result belongs to the day of its visit.
+DELETE FROM lab_results r USING lab_orders o WHERE o.lab_order_id = r.lab_order_id AND o.status <> 'Resulted';
+UPDATE lab_orders o SET order_datetime = e.admit_datetime + interval '10 minutes' FROM encounters e WHERE e.encounter_id = o.encounter_id AND o.encounter_id <= 100;
+UPDATE lab_results r SET result_datetime = o.order_datetime + interval '50 minutes' FROM lab_orders o WHERE o.lab_order_id = r.lab_order_id AND o.encounter_id <= 100;
+-- Three earlier check-ups for everyone, with the same tests, so each result has a history to compare with.
+ALTER TABLE lab_results DISABLE TRIGGER USER; ALTER TABLE lab_orders DISABLE TRIGGER USER; ALTER TABLE encounters DISABLE TRIGGER USER;
+CREATE TEMP TABLE past AS SELECT e.patient_id, o.lab_order_id AS now_order, k, e.department_id, e.attending_provider_id, e.admit_datetime::date - (k * 90 + e.patient_id % 11 * k) AS on_day
+FROM lab_orders o JOIN encounters e USING (encounter_id), generate_series(1, 3) k WHERE e.encounter_id <= 100 AND e.patient_id <> 12;
+WITH ins AS (
+  INSERT INTO encounters (patient_id, department_id, attending_provider_id, encounter_type, admit_datetime, discharge_datetime, discharge_disposition, status)
+  SELECT DISTINCT patient_id, department_id, attending_provider_id, 'Outpatient', on_day + time '09:00', on_day + time '09:40', 'Home', 'Closed' FROM past RETURNING encounter_id, patient_id, attending_provider_id, admit_datetime)
+INSERT INTO lab_orders (encounter_id, ordered_by_provider_id, order_datetime, status) SELECT encounter_id, attending_provider_id, admit_datetime + interval '10 minutes', 'Resulted' FROM ins;
+INSERT INTO lab_order_items (lab_order_id, lab_test_id)
+SELECT DISTINCT o.lab_order_id, i.lab_test_id FROM past p JOIN encounters e ON e.patient_id = p.patient_id AND e.encounter_id > 100 AND e.admit_datetime::date = p.on_day JOIN lab_orders o USING (encounter_id) JOIN lab_order_items i ON i.lab_order_id = p.now_order;
+-- William Jackson already has earlier visits. They get his other two tests as well.
+INSERT INTO lab_order_items SELECT o.lab_order_id, t FROM hist_enc JOIN lab_orders o USING (encounter_id), unnest(ARRAY[23, 24]) t;
+INSERT INTO lab_results (lab_order_id, lab_test_id, result_datetime)
+SELECT i.lab_order_id, i.lab_test_id, o.order_datetime + interval '3 hours' FROM lab_order_items i JOIN lab_orders o USING (lab_order_id)
+WHERE o.encounter_id > 100 AND NOT EXISTS (SELECT 1 FROM lab_results r WHERE r.lab_order_id = i.lab_order_id AND r.lab_test_id = i.lab_test_id);
+-- Made-up values that fit each test. They move from visit to visit, and some end up outside the usual range.
+WITH ref AS (
+  SELECT lab_test_id, reference_range AS txt, m[1]::numeric AS a, m[2]::numeric AS b, l[1] AS sign, l[2]::numeric AS lim, length(coalesce(substring(reference_range FROM '\.(\d+)'), '')) AS places
+  FROM lab_tests LEFT JOIN LATERAL regexp_match(reference_range, '^([\d.]+)\s*-\s*([\d.]+)$') m ON true LEFT JOIN LATERAL regexp_match(reference_range, '^([<>])=?\s*([\d.]+)$') l ON true),
+bounds AS (SELECT lab_test_id, txt, places, coalesce(a, CASE sign WHEN '<' THEN lim * 0.55 ELSE lim END) AS lo, coalesce(b, CASE sign WHEN '<' THEN lim ELSE lim * 1.7 END) AS hi, sign FROM ref),
+seq AS (
+  SELECT r.lab_result_id, b.*, t.unit, CASE e.patient_id WHEN 12 THEN 12 ELSE (e.patient_id * 7 + r.lab_test_id * 13) % 20 END AS h, row_number() OVER (PARTITION BY e.patient_id, r.lab_test_id ORDER BY r.result_datetime) AS n
+  FROM lab_results r JOIN lab_orders o USING (lab_order_id) JOIN encounters e USING (encounter_id) JOIN bounds b USING (lab_test_id) JOIN lab_tests t USING (lab_test_id) WHERE NOT (e.patient_id = 12 AND r.lab_test_id IN (18, 19))),
+spot AS (SELECT *, CASE WHEN h < 4 THEN 0.55 + 0.2 * n WHEN h < 7 THEN 1.4 - 0.2 * n ELSE 0.3 + h / 50.0 END + 0.13 * sin(n * 2.1 + h)::numeric AS p FROM seq),
+val AS (
+  -- Some run low instead of high. No percentage goes above 100.
+  SELECT *, round(least(greatest(lo + (hi - lo) * CASE WHEN lo > 0 AND (h < 7 AND h % 2 = 1 OR hi = 100 AND unit = '%') THEN 1 - p ELSE p END, lo * 0.6), CASE unit WHEN '%' THEN 100 END),
+    CASE WHEN hi <= 1 THEN greatest(places, 2) WHEN hi <= 20 THEN greatest(places, 1) ELSE places END) AS v FROM spot)
+UPDATE lab_results r SET result_value = coalesce(v::text, txt), flag = CASE WHEN v > hi AND sign IS DISTINCT FROM '>' OR v = hi AND sign = '<' THEN 'High' WHEN v < lo AND sign IS DISTINCT FROM '<' THEN 'Low' ELSE 'Normal' END
+FROM val WHERE val.lab_result_id = r.lab_result_id;
+ALTER TABLE lab_results ENABLE TRIGGER USER; ALTER TABLE lab_orders ENABLE TRIGGER USER; ALTER TABLE encounters ENABLE TRIGGER USER;
 INSERT INTO prescriptions (encounter_id, patient_id, provider_id, medication_id, dose, route, frequency, quantity, refills, prescribed_date, start_date, instructions, status)
 SELECT encounter_id, 12, 1, 14, '500 mg', 'PO', 'BID', '180 tablets', 2, current_date - ago + time '09:25', current_date - ago, 'Take with food.', 'Active' FROM hist_enc WHERE n = 3;
 INSERT INTO patient_emergency_contacts (patient_id, contact_name, relationship_to_patient, phone, is_primary)

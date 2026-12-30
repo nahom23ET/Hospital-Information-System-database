@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { scryptSync } from "node:crypto";
 import pg from "pg";
 
-export const VERSION = 2;
+export const VERSION = 3;
 export const DEMO_PASSWORD = "demo1234";
 const dir = join(process.cwd(), "db");
 const read = (f) => readFileSync(join(dir, f), "utf8");

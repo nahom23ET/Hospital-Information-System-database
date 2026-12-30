@@ -54,6 +54,10 @@ h1, h2, h3 { text-wrap: balance; }
   .tbl th { @apply px-3 first:pl-4 py-2.5 text-sm font-semibold; color: var(--muted); border-bottom: 1px solid var(--line); }
   .tbl td { @apply px-3 first:pl-4 py-3 align-top; border-bottom: 1px solid var(--line); }
   .tbl tbody tr:last-child td { border-bottom: 0; }
+  /* A result opens from anywhere on its row, not only from its name. */
+  .tbl tr:has(.row-open) { position: relative; }
+  .row-open::after { content: ""; position: absolute; inset: 0; cursor: pointer; }
+  .tbl tr:has(.row-open:hover) { background: var(--bg); }
   @container (max-width: 42rem) {
     .tbl, .tbl tbody, .tbl tr, .tbl td { display: block; width: 100%; }
     .tbl thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
