@@ -1,6 +1,6 @@
 # Hospital Information System (HIS) — Database
 
-A centralized relational database for hospital operations, covering clinical workflows, billing and revenue cycle, human resources, payroll, and security. Built on **MySQL 8.0** with full referential integrity, role-based access control, and an audit trail across all 66 tables.
+A centralized relational database for hospital operations, covering clinical workflows, billing and revenue cycle, human resources, payroll, and security. Built on **MySQL 8.0** with full referential integrity, role-based access control tables, and audit logging of key events across a 66-table schema.
 
 ---
 
@@ -30,7 +30,7 @@ The HIS database is the single source of truth for all hospital operational data
 - Revenue cycle — charge capture, insurance claims, coordination of benefits, payment processing
 - HR & workforce — employee records, license tracking, scheduling, attendance, timesheets
 - Payroll — configurable allowances and deductions, itemized pay stubs, payroll run management
-- Security — granular RBAC, patient portal auth, API key management, webhook subscriptions, session management, immutable audit logging
+- Security — tables for granular RBAC, patient portal accounts, API keys, webhook subscriptions, sessions, and audit logs
 
 ---
 
@@ -41,14 +41,18 @@ The HIS database is the single source of truth for all hospital operational data
 | Database Engine | MySQL 8.0.45 (InnoDB) |
 | Total Tables | 66 |
 | Functional Domains | 6 |
-| Foreign Key Relationships | 107 |
+| Foreign Key Relationships | 110 |
+| Views | 7 |
+| Stored Procedures | 5 |
+| Functions | 7 |
+| Triggers | 10 |
 | Schema Version | 4.0 |
 
 ---
 
 ## Domain Breakdown
 
-###  Clinical (29 tables)
+###  Clinical (33 tables)
 
 The largest domain. All clinical data is anchored to an `ENCOUNTERS` record, which links a patient to a provider, department, and room.
 
@@ -70,7 +74,7 @@ The largest domain. All clinical data is anchored to an `ENCOUNTERS` record, whi
 | `PROCEDURES` | CPT coded procedures |
 | `NOTE_TYPES` | Lookup table for clinical note classification |
 | `CLINICAL_NOTES` | Provider-authored clinical documentation |
-| `CLINICAL_NOTE_AMENDMENTS` | Immutable amendment audit trail for signed notes |
+| `CLINICAL_NOTE_AMENDMENTS` | Amendment history for signed notes |
 | `DISCHARGE_NOTES` | Structured discharge instructions (1-to-1 per encounter) |
 | `DISCHARGE_NOTE_MEDICATIONS` | Medications listed on a discharge note |
 | `VITAL_SIGNS` | Temperature, BP, O2, weight, height, BMI |
@@ -149,7 +153,7 @@ Full security stack — staff auth, RBAC, patient portal, API keys, webhooks, se
 | `PERMISSIONS` | Granular permission definitions (e.g. `encounters.write`) |
 | `ROLE_PERMISSIONS` | Junction: roles to permissions |
 | `USER_SESSIONS` | Staff session tokens with IP, device, and expiry |
-| `AUDIT_LOGS` | Immutable write-operation log across all tables |
+| `AUDIT_LOGS` | Log of key insert events (see [Automation & Triggers](#automation--triggers)) |
 | `API_KEYS` | External system API keys (hashed, rate-limited, expiring) |
 | `API_KEY_ROLES` | Junction: multi-role assignments per API key |
 | `WEBHOOK_SUBSCRIPTION` | Outbound event subscriptions for external systems |
@@ -161,37 +165,28 @@ Full security stack — staff auth, RBAC, patient portal, API keys, webhooks, se
 ### Prerequisites
 
 - MySQL 8.0.16 or higher
-- MySQL Workbench (recommended) or any MySQL client
-- Approximately 50 MB disk space for a full seeded database
+- MySQL Workbench or any MySQL client
+- An account allowed to create databases, triggers, and routines (such as `root`)
 
 ### Installation
 
-**1. Create the database:**
-
-```sql
-CREATE DATABASE hospital_information_system CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
-```
-
-**2. Restore from dump:**
+From the folder that contains `dump.sql`, run:
 
 ```bash
-mysql -u root -p hospital_information_system < dump.sql
+mysql -u root -p < dump.sql
 ```
 
-**3. Run the correction migration** (if upgrading from v3 to v4 schema):
+The dump creates the `hospital_information_system` database itself, then loads the tables, sample data, views, triggers, functions, and procedures.
 
-```bash
-mysql -u root -p hospital_information_system < his_schema_corrected.sql
-```
-
-The migration is fully idempotent — it can be re-run safely. Every `ADD COLUMN` is guarded by an `information_schema` check, all `CREATE TABLE` statements use `IF NOT EXISTS`, and all `INSERT` statements use `IGNORE`.
+> **Warning:** the dump drops and recreates its tables. If you already have a `hospital_information_system` database, back it up first.
 
 ### Verify
 
 ```sql
 USE hospital_information_system;
 SELECT COUNT(*) FROM information_schema.TABLES
-WHERE TABLE_SCHEMA = 'hospital_information_system';
+WHERE TABLE_SCHEMA = 'hospital_information_system'
+  AND TABLE_TYPE = 'BASE TABLE';
 -- Expected: 66
 ```
 
@@ -199,16 +194,20 @@ WHERE TABLE_SCHEMA = 'hospital_information_system';
 
 ## Automation & Triggers
 
-The following database-level automation is implemented:
+The database has 10 triggers:
 
-| Trigger / Process | Description |
-|---|---|
-| **Charge auto-generation** | Inserting a row into `PROCEDURES` automatically creates a matching `CHARGES` record with the CPT code and amount |
-| **Room status management** | `ROOMS.status` updates to `Occupied` when assigned to an open encounter; reverts to `Available` on encounter close |
-| **Audit logging** | Every `INSERT`, `UPDATE`, and `DELETE` across audited tables is recorded in `AUDIT_LOGS` with before/after JSON |
-| **Webhook notifications** | State changes (claim status, lab result, encounter open/close) fire outbound `POST` requests to subscribed URLs |
-| **Session expiration** | Sessions are invalidated automatically based on `expires_at` |
-| **Referential integrity** | `CASCADE` on session cleanup and child record deletion; `RESTRICT` on clinical and financial data |
+| Trigger | Fires on | What it does |
+|---|---|---|
+| `procedure_charge_trigger` | Insert on `PROCEDURES` | Adds a 200.00 procedure charge with the CPT code |
+| `lab_result_charge_trigger` | Insert on `LAB_RESULTS` | Adds a 75.00 lab charge |
+| `medication_order_charge_trigger` | Insert on `MEDICATION_ORDERS` | Adds a 50.00 medication charge |
+| `inpatient_room_charge_trigger` | Insert on `ENCOUNTERS` | Adds a 500.00 room charge for inpatient encounters |
+| `encounter_close_discharge_trigger` | Update on `ENCOUNTERS` | Fills in the discharge time when an encounter is closed |
+| `claim_audit_trigger` | Insert on `CLAIMS` | Records the new claim in `AUDIT_LOGS` |
+| `payment_audit_trigger` | Insert on `PAYMENTS` | Records the new payment in `AUDIT_LOGS` |
+| `lab_order_audit_trigger` | Insert on `LAB_ORDERS` | Records the new lab order in `AUDIT_LOGS` |
+| `user_account_audit_trigger` | Insert on `USERS` | Records the new staff account in `AUDIT_LOGS` |
+| `patient_account_audit_trigger` | Insert on `PATIENT_ACCOUNTS` | Records the new portal account in `AUDIT_LOGS` |
 
 ---
 
@@ -218,24 +217,43 @@ The following database-level automation is implemented:
 
 | View | Description |
 |---|---|
-| `v_encounter_summary` | Encounters joined with patient, provider, department, room; counts of diagnoses and procedures |
-| `v_claim_status` | Claims joined with insurance plans; aggregated payment totals |
-| `v_payroll_detail` | Payroll items joined with employees, itemized allowances and deductions |
-| `v_provider_schedule` | Providers joined with staff schedules and shifts |
-| `v_lab_results_with_flags` | Lab results joined with lab tests; highlights out-of-range values |
+| `appointment_checkin_view` | Appointments with their check-ins |
+| `claim_payment_summary_view` | Claims with payment totals |
+| `encounter_provider_view` | Encounters with patient and provider details |
+| `lab_results_report_view` | Lab results with test details |
+| `open_encounters_view` | Encounters that are still open |
+| `patient_insurance_view` | Patients with their insurance plans |
+| `payroll_summary` | Payroll items with employee names |
 
 ### Stored Procedures
 
+Each procedure takes a patient ID, for example `CALL patient_visit_report(1);`.
+
 | Procedure | Description |
 |---|---|
-| `sp_generate_payroll` | Creates payroll items for all active employees in a pay period |
-| `sp_submit_claim` | Aggregates encounter charges and creates a claim record |
-| `sp_close_encounter` | Sets encounter to Closed, records discharge datetime, frees the room |
-| `sp_create_encounter_from_checkin` | Creates an encounter from a check-in record |
+| `patient_visit_report` | A patient's visits |
+| `patient_appointment_history` | A patient's appointments |
+| `patient_clinical_notes_history` | A patient's clinical notes |
+| `patient_lab_history` | A patient's lab history |
+| `claim_summary_report` | A patient's claims |
+
+### Functions
+
+| Function | Returns |
+|---|---|
+| `fn_patient_full_name(patient_id)` | Patient's full name |
+| `fn_patient_age(date_of_birth)` | Age in years |
+| `fn_employee_full_name(employee_id)` | Employee's full name |
+| `fn_open_encounter_count_by_patient(patient_id)` | Number of open encounters |
+| `fn_total_encounter_charges(encounter_id)` | Total charges for an encounter |
+| `fn_total_patient_payments(patient_id)` | Total payments recorded for a patient |
+| `fn_claim_balance(claim_id)` | Claim total minus payments recorded |
 
 ---
 
 ## Security Model
+
+This repository contains the database only. The tables below store the security data; an application built on top must enforce the login, permission, session, and webhook rules described here.
 
 ### Staff Authentication
 
@@ -275,7 +293,7 @@ employee.created         payroll.posted
 
 ## API Integration
 
-The system exposes a RESTful API over HTTPS with JSON payloads.
+This is the planned API design. The API is not part of this repository. It is a RESTful API over HTTPS with JSON payloads.
 
 - **Rate limits:** 1,000 req/min for staff · configurable per API key · 100 req/min for patient portal
 - **Pagination:** all list endpoints support `?page`, `?per_page`, `?sort`, `?order`
@@ -283,7 +301,6 @@ The system exposes a RESTful API over HTTPS with JSON payloads.
 
 API endpoint groups: Authentication, Patient Management, Patient Portal, Check-In, Appointments, Encounters, Clinical Documentation, Medication Orders, Lab Orders & Results, Billing & Claims, HR & Scheduling, Payroll.
 
-Full endpoint specification is documented in the companion API Specification Document.
 
 ---
 
@@ -291,9 +308,8 @@ Full endpoint specification is documented in the companion API Specification Doc
 
 | File | Description |
 |---|---|
-| `dump.sql` | Full MySQL dump of the current database (v4 schema + seed data) |
-| `his_schema_corrected.sql` | Idempotent migration script from v3 → v4 schema |
-| `his_erd.md` | Mermaid ERD source — all 66 tables and 107 relationships |
+| `dump.sql` | Full MySQL dump of the current database (v4 schema + sample data) |
+| `his_erd.md` | Mermaid ERD source — all 66 tables and 110 relationships |
 | `business_requirements_v4.docx` | Business & Technical Requirements Document v4.0 |
 
 ---
