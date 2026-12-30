@@ -1,6 +1,6 @@
 # Hospital Information System (HIS) — Database
 
-A centralized relational database for hospital operations, covering clinical workflows, billing and revenue cycle, human resources, payroll, and security. Built on **MySQL 8.0** with full referential integrity, role-based access control tables, and audit logging of key events across a 66-table schema.
+A centralized relational database for hospital operations, covering clinical workflows, billing and revenue cycle, human resources, payroll, and security. Built on **MySQL 8.0** with full referential integrity, role-based access control tables, and audit logging of key events across 120 tables.
 
 ---
 
@@ -9,6 +9,7 @@ A centralized relational database for hospital operations, covering clinical wor
 - [Overview](#overview)
 - [Schema Structure](#schema-structure)
 - [Domain Breakdown](#domain-breakdown)
+- [Health System Expansion](#health-system-expansion)
 - [Getting Started](#getting-started)
 - [Automation & Triggers](#automation--triggers)
 - [Views & Stored Procedures](#views--stored-procedures)
@@ -30,6 +31,7 @@ The HIS database is the single source of truth for all hospital operational data
 - Revenue cycle — charge capture, insurance claims, coordination of benefits, payment processing
 - HR & workforce — employee records, license tracking, scheduling, attendance, timesheets
 - Payroll — configurable allowances and deductions, itemized pay stubs, payroll run management
+- Health system scale — several hospitals, medication safety, imaging, surgery, blood bank, supplies, genetics, and research
 - Security — tables for granular RBAC, patient portal accounts, API keys, webhook subscriptions, sessions, and audit logs
 
 ---
@@ -39,14 +41,14 @@ The HIS database is the single source of truth for all hospital operational data
 | Stat | Value |
 |---|---|
 | Database Engine | MySQL 8.0.45 (InnoDB) |
-| Total Tables | 66 |
-| Functional Domains | 6 |
-| Foreign Key Relationships | 110 |
-| Views | 12 |
-| Stored Procedures | 10 |
-| Functions | 7 |
-| Triggers | 76 |
-| Schema Version | 4.0 |
+| Total Tables | 120 (66 original, 54 added by the expansion) |
+| Functional Domains | 6 original, 11 added |
+| Foreign Key Relationships | 236 |
+| Views | 28 |
+| Stored Procedures | 22 |
+| Functions | 9 |
+| Triggers | 171 |
+| Schema Version | 5.0 |
 
 ---
 
@@ -160,6 +162,72 @@ Full security stack — staff auth, RBAC, patient portal, API keys, webhooks, se
 
 ---
 
+## Health System Expansion
+
+`his_expansion.sql` adds what a large health system needs beyond one hospital. See the [diagrams](his_erd_expansion.md) for every column.
+
+> The drug, allergy, genetic, and blood rules are a small teaching set. They are not complete and must not be used to treat real patients.
+
+| Area | Tables added |
+|---|---|
+| Hospitals and beds | `FACILITIES`, `EMPLOYEE_FACILITIES`, `PATIENT_IDENTIFIERS`, `BED_ASSIGNMENTS` |
+| Medication safety | `DRUG_INTERACTIONS`, `ALLERGY_MEDICATION_RULES`, `PATIENT_HOME_MEDICATIONS`, `MEDICATION_ADMINISTRATIONS`, `MEDICATION_DISPENSES`, `CLINICAL_ALERTS` |
+| Long-term health record | `PATIENT_PROBLEMS`, `VACCINES`, `PATIENT_IMMUNIZATIONS`, `PATIENT_FAMILY_HISTORY`, `PATIENT_SOCIAL_HISTORY`, `PATIENT_ASSESSMENTS`, `PATIENT_GOALS`, `PATIENT_CARE_TEAM`, `PATIENT_DEVICES` |
+| Imaging and pathology | `IMAGING_PROCEDURES`, `IMAGING_ORDERS`, `IMAGING_STUDIES`, `IMAGING_REPORTS`, `SPECIMENS`, `PATHOLOGY_REPORTS` |
+| Surgery | `SURGICAL_CASES`, `SURGICAL_CASE_TEAM`, `SURGICAL_CHECKLISTS`, `ANESTHESIA_RECORDS` |
+| Billing | `FEE_SCHEDULES`, `FEE_SCHEDULE_ITEMS`, `PRIOR_AUTHORIZATIONS`, `CLAIM_LINES`, `CLAIM_APPEALS` |
+| Supplies | `SUPPLIERS`, `INVENTORY_ITEMS`, `INVENTORY_STOCK`, `INVENTORY_TRANSACTIONS`, `PURCHASE_ORDERS`, `PURCHASE_ORDER_ITEMS` |
+| Blood bank | `PATIENT_BLOOD_TYPES`, `BLOOD_UNITS`, `TRANSFUSIONS` |
+| Genetics | `GENETIC_TEST_ORDERS`, `PATIENT_GENETIC_RESULTS`, `DRUG_GENE_RULES` |
+| Research | `RESEARCH_STUDIES`, `STUDY_ENROLLMENTS`, `STUDY_VISITS` |
+| Access, privacy and quality | `APPOINTMENT_WAITLIST`, `TELEHEALTH_SESSIONS`, `PATIENT_MESSAGES`, `SAFETY_EVENTS`, `CHART_ACCESS_LOGS` |
+
+It also adds a hospital to each department and room, LOINC codes to common lab tests, and RxNorm codes to most medications.
+
+### Rules the database enforces
+
+- **Medication alerts:** a new order or prescription is checked against the patient's allergies, other drugs, and genetic results. A new or changed allergy, home medication, or genetic result rechecks current drugs. A contrast allergy also rechecks scans that are waiting.
+- **Blocked until reviewed:** a dose, dispense, or contrast scan is refused while a Major or Contraindicated alert is open. A provider can override it with a reason.
+- **Second check:** high-risk drugs and all transfusions need two different people.
+- **Beds:** one patient per bed, and closing a visit frees the bed.
+- **Surgery:** no double-booked room or surgeon, and no start without a recorded time-out.
+- **Blood:** the unit must be unexpired and match the patient's blood type.
+- **Supplies:** stock cannot go below zero, and expired lots cannot be used.
+- **Research:** a study needs current ethics approval, space, and the patient's research consent.
+- **Audit:** changes to 21 of the new tables are recorded in `AUDIT_LOGS`.
+
+Rows in the new tables block deletion of the patient or visit they belong to. Set `deleted_at` instead.
+
+### Useful views and procedures
+
+| Name | Description |
+|---|---|
+| `v_hospital_dashboard` | Beds, visits, surgeries, low stock, and safety events for each hospital |
+| `v_patient_chart_summary` | Allergies, problems, medications, devices, and alerts for each patient |
+| `v_open_alerts` | Safety alerts waiting for review |
+| `v_bed_board`, `v_patients_awaiting_bed` | Who is in each bed, and who needs one |
+| `v_medication_administration_record` | Every dose given, held, or refused |
+| `v_patient_active_medications` | Hospital orders, prescriptions, and home medicines together |
+| `v_imaging_worklist`, `v_surgery_schedule` | Scans and surgeries |
+| `v_claim_line_detail`, `v_missing_authorizations` | Itemized claims, and charges that need insurer approval |
+| `v_low_stock`, `v_study_recruitment` | Items to reorder, and study progress |
+| `v_encounter_facility` | The hospital each visit belongs to |
+| `v_fhir_patient`, `v_fhir_lab_observation` | Records as FHIR R4 JSON, the format hospitals use to share data |
+| `sp_assign_bed(encounter_id, bed_id, reason)` | Places or moves a patient |
+| `sp_override_alert(alert_id, provider_id, reason)` | Records why a provider went ahead |
+| `sp_receive_purchase_item(po_item_id, quantity, lot, expires, employee_id)` | Receives goods into stock |
+| `sp_find_compatible_blood(patient_id, component)` | Lists matching blood units |
+
+### Tests
+
+`tests/run_tests.sh` installs everything on a test server and checks the rules above. GitHub runs it on every pull request. It refuses to run if the database already exists.
+
+```bash
+MYSQL="mysql -h 127.0.0.1 -u root" MYSQL_PWD=your_test_password tests/run_tests.sh
+```
+
+---
+
 ## Getting Started
 
 ### Prerequisites
@@ -175,11 +243,14 @@ From the folder that contains `dump.sql`, run:
 ```bash
 mysql -u root -p < dump.sql
 mysql -u root -p < his_features.sql
+mysql -u root -p < his_sample_data_corrections.sql
+mysql -u root -p < his_expansion.sql
+mysql -u root -p < his_expansion_sample_data.sql   # optional, run once
 ```
 
-The dump creates the `hospital_information_system` database itself, then loads the tables, sample data, and the original views, triggers, functions, and procedures. `his_features.sql` adds room status updates, audit logging, and the views and procedures whose names start with `v_` and `sp_`. It can be run again safely.
+The dump creates the `hospital_information_system` database itself, then loads the tables, sample data, and the original views, triggers, functions, and procedures. `his_features.sql` adds room status updates, audit logging, and the views and procedures whose names start with `v_` and `sp_`. It can be run again safely. `his_sample_data_corrections.sql` fixes mistakes in the dump's sample data: wrong department names, drugs that did not match their doses, and drugs that conflicted with a patient's allergy. `his_expansion.sql` adds the [health system expansion](#health-system-expansion) and both can also be run again safely.
 
-> **Warning:** the dump drops and recreates its tables. If you already have a `hospital_information_system` database, back it up first.
+> **Warning:** the dump drops and recreates its tables. If you already have a `hospital_information_system` database, back it up first. To start over after installing the expansion, drop the whole database before loading the dump again.
 
 ### Verify
 
@@ -188,14 +259,14 @@ USE hospital_information_system;
 SELECT COUNT(*) FROM information_schema.TABLES
 WHERE TABLE_SCHEMA = 'hospital_information_system'
   AND TABLE_TYPE = 'BASE TABLE';
--- Expected: 66
+-- Expected: 120 (66 before his_expansion.sql)
 ```
 
 ---
 
 ## Automation & Triggers
 
-The database has 76 triggers. Most of them write the audit log.
+The database has 171 triggers. Most of them write the audit log. This table lists the original ones; the expansion's safety rules are listed [above](#rules-the-database-enforces).
 
 | Trigger | Fires on | What it does |
 |---|---|---|
@@ -337,7 +408,12 @@ API endpoint groups: Authentication, Patient Management, Patient Portal, Check-I
 |---|---|
 | `dump.sql` | Full MySQL dump of the current database (v4 schema + sample data) |
 | `his_features.sql` | Room status, audit logging, and the `v_` views and `sp_` procedures. Run after `dump.sql` |
-| `his_erd.md` | Mermaid ERD source — all 66 tables and 110 relationships |
+| `his_sample_data_corrections.sql` | Fixes mistakes in the sample data. Run after `his_features.sql` |
+| `his_expansion.sql` | The health system expansion. Run after `his_sample_data_corrections.sql` |
+| `his_expansion_sample_data.sql` | Made-up sample data for the expansion. Optional |
+| `his_erd.md` | Mermaid ERD source — the 66 original tables and 110 relationships |
+| `his_erd_expansion.md` | Diagrams of the 54 added tables, by area |
+| `tests/run_tests.sh` | Installs everything on a test server and checks the rules |
 | `business_requirements_v4.docx` | Business & Technical Requirements Document v4.0 |
 
 ---
