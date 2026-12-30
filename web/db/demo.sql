@@ -98,7 +98,7 @@ UPDATE patients SET preferred_language = CASE patient_id % 9 WHEN 0 THEN 'Spanis
 UPDATE patients SET preferred_language = 'English' WHERE patient_id = 12;
 
 -- William Jackson is the demo patient. Three earlier diabetes visits give his charts a history.
-CREATE TEMP TABLE hist AS SELECT * FROM (VALUES (1, 270, '8.4', '188', 94.2, 148, 92), (2, 180, '7.8', '164', 92.5, 142, 88), (3, 90, '7.1', '139', 90.1, 134, 84)) v(n, ago, a1c, glu, kg, sys, dia);
+CREATE TEMP TABLE hist AS SELECT * FROM (VALUES (1, 270, '8.4', '188', 75.6, 148, 92), (2, 180, '7.8', '164', 74.4, 142, 88), (3, 90, '7.1', '139', 73.1, 134, 84)) v(n, ago, a1c, glu, kg, sys, dia);
 CREATE TEMP TABLE hist_enc AS
 WITH ins AS (
   INSERT INTO encounters (patient_id, department_id, attending_provider_id, encounter_type, admit_datetime, discharge_datetime, discharge_disposition, status)
@@ -183,3 +183,14 @@ INSERT INTO appointment_waitlist (patient_id, provider_id, department_id, priori
 INSERT INTO chart_access_logs (user_id, patient_id, accessed_at, section_viewed, is_emergency_access) SELECT 1 + g % 12, 1 + g * 7 % 60, localtimestamp - make_interval(hours => g * 3), 'Summary', false FROM generate_series(1, 24) g;
 SELECT recheck_patient(patient_id) FROM patients WHERE deleted_at IS NULL;
 ANALYZE;
+
+-- Pay runs end two weeks before today, so the next one can be created in the app.
+UPDATE payroll p SET date_from = date_from - x.d, date_to = date_to - x.d FROM (SELECT max(date_to) - (current_date - 15) AS d FROM payroll) x;
+UPDATE payroll SET status = CASE WHEN date_to >= current_date - 31 THEN 'Processed' ELSE 'Paid' END WHERE status IN ('Draft', 'Processed', 'Paid');
+
+-- Past shifts are done, and everyone who can sign in has shifts coming up.
+UPDATE staff_schedule SET status = 'Completed' WHERE status = 'Scheduled' AND shift_date < current_date;
+INSERT INTO staff_schedule (employee_id, department_id, shift_id, shift_date, status)
+SELECT e.employee_id, e.department_id, CASE WHEN p.position_name ~* 'nurse|physician|surgeon|tech' THEN 1 ELSE 11 END, current_date + d, 'Scheduled'
+FROM users u JOIN employees e USING (employee_id) JOIN positions p USING (position_id), generate_series(0, 13) d
+WHERE e.status = 'Active' AND e.department_id IS NOT NULL AND (d + e.employee_id) % 7 NOT IN (0, 3, 6) AND NOT EXISTS (SELECT 1 FROM staff_schedule s WHERE s.employee_id = e.employee_id AND s.shift_date = current_date + d);

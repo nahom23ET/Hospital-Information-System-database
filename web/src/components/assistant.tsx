@@ -34,7 +34,7 @@ export function Assistant({ labels: l }: { labels: AssistantLabels }) {
 
   return (
     <>
-      <button type="button" className="btn btn-primary no-print fixed bottom-4 right-4 z-40 shadow-lg" onClick={() => ref.current?.showModal()} aria-haspopup="dialog"><Sparkles size={18} aria-hidden /><span className="max-sm:sr-only">{l.open}</span></button>
+      <button type="button" className="btn btn-primary no-print fixed bottom-4 right-4 z-40 shadow-lg" onClick={() => { ref.current?.showModal(); document.getElementById("assistant-q")?.focus(); }} aria-haspopup="dialog"><Sparkles size={18} aria-hidden /><span className="max-sm:sr-only">{l.open}</span></button>
       <dialog ref={ref} aria-labelledby="assistant-title">
         <div className="flex h-[min(38rem,86dvh)] flex-col">
           <div className="flex items-center justify-between border-b border-line px-5 py-3">

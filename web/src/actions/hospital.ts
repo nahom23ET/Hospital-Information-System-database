@@ -1,5 +1,8 @@
 "use server";
 import { Problem, staffAction, type Result } from "@/lib/action";
+import { isDemoAccount } from "@/lib/demo-accounts";
+
+const PROTECTED = "This is one of the shared demo sign-ins, so it can't be changed. Try another person";
 
 // ---------- appointments ----------
 export async function bookFor(_: Result, fd: FormData) {
@@ -187,6 +190,7 @@ export async function editEmployee(_: Result, fd: FormData) {
   return staffAction("manage_employees", fd, async (db, f, me) => {
     const id = f.id("id"), status = f.pick("status", ["Active", "Inactive"] as const, "Status");
     if (id === me.employeeId && status === "Inactive") throw new Problem("You can't deactivate yourself");
+    if (status === "Inactive" && isDemoAccount((await db.one("SELECT username FROM users WHERE employee_id = $1", [id]))?.username ?? "")) throw new Problem(PROTECTED);
     await db.q("UPDATE employees SET department_id = $2, position_id = $3, status = $4, updated_at = localtimestamp WHERE employee_id = $1", [id, f.id("department", "Department"), f.id("position", "Job"), status]);
     return "Employee saved";
   });
@@ -229,6 +233,7 @@ export async function setAccount(_: Result, fd: FormData) {
   return staffAction("edit_users", fd, async (db, f, me) => {
     const id = f.id("id"), to = f.pick("to", ["Active", "Locked"] as const);
     if (id === me.userId) throw new Problem("You can't lock your own account");
+    if (isDemoAccount((await db.one("SELECT username FROM users WHERE user_id = $1", [id]))?.username ?? "")) throw new Problem(PROTECTED);
     await db.q("UPDATE users SET account_status = $2 WHERE user_id = $1", [id, to]);
     if (to === "Locked") await db.q("DELETE FROM app_sessions WHERE user_id = $1", [id]);
     return to === "Locked" ? "Account locked and signed out" : "Account unlocked";
@@ -238,6 +243,7 @@ export async function setRole(_: Result, fd: FormData) {
   return staffAction("assign_roles", fd, async (db, f, me) => {
     const id = f.id("id"), role = f.id("role", "Role");
     if (id === me.userId) throw new Problem("You can't change your own role");
+    if (isDemoAccount((await db.one("SELECT username FROM users WHERE user_id = $1", [id]))?.username ?? "")) throw new Problem(PROTECTED);
     const r = await db.one("SELECT role_name FROM roles WHERE role_id = $1 AND role_name <> 'Patient'", [role]);
     if (!r) throw new Problem("Choose a staff role");
     if (r.role_name === "Super Admin" && !me.role.includes("Super Admin")) throw new Problem("Only a super admin can give this role");
@@ -253,7 +259,7 @@ export async function enroll(_: Result, fd: FormData) {
     if (!f.has("consent")) throw new Problem("The patient must agree in writing first");
     if (await db.one("SELECT 1 FROM study_enrollments WHERE study_id = $1 AND patient_id = $2", [study, patient])) throw new Problem("This person is or was already in the study");
     const c = await db.one("INSERT INTO patient_consents (patient_id, consent_type, consented_by, consented_at, notes) SELECT patient_id, 'Research', concat(first_name, ' ', last_name), localtimestamp, $2 FROM patients WHERE patient_id = $1 RETURNING consent_id", [patient, `Study ${study}`]);
-    await db.q("INSERT INTO study_enrollments (study_id, patient_id, consent_id, subject_code, study_arm, enrolled_on, status) SELECT $1, $2, $3, 'S' || $1::text || '-' || lpad((count(*) + 1)::text, 3, '0'), $4, current_date, 'Enrolled' FROM study_enrollments WHERE study_id = $1", [study, patient, c!.consent_id, f.opt("arm", 100)]);
+    await db.q("INSERT INTO study_enrollments (study_id, patient_id, consent_id, subject_code, study_arm, enrolled_on, status) SELECT $1::int, $2::int, $3::int, 'S' || $1::int::text || '-' || lpad((count(*) + 1)::text, 3, '0'), $4, current_date, 'Enrolled' FROM study_enrollments WHERE study_id = $1::int", [study, patient, c!.consent_id, f.opt("arm", 100)]);
     return "Patient enrolled";
   });
 }

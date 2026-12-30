@@ -21,7 +21,7 @@ export default async function StaffHome({ searchParams }: { searchParams: Promis
       <PageHead title={t("Hello, {name}", { name: me.name.split(" ")[0] })} sub={`${longDay(today(), lang)}. ${me.position}`} />
       <Stack>
         {denied && <Note tone="warn">{t("Your role can't open that page.")}</Note>}
-        {open.length > 0 && <section aria-labelledby="work"><h2 id="work" className="mb-3 text-lg font-bold">{t("Waiting for you")}</h2><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{open.map((w) => <Stat key={w.label} label={t(w.label)} value={w.count} href={w.href} tone={w.tone} />)}</div></section>}
+        {open.length > 0 && <section aria-labelledby="work"><h2 id="work" className="mb-3 text-lg font-bold">{t("Waiting for you")}</h2><div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">{open.map((w) => <Stat key={w.label} label={t(w.label)} value={w.count} href={w.href} tone={w.tone} />)}</div></section>}
         {clear.length > 0 && <p className="text-muted">{t("All clear")}: {clear.map((w) => t(w.label).toLowerCase()).join(", ")}.</p>}
         {!work.length && <Note>{t("Your role has no open tasks here. You can see your shifts and report a safety problem.")}</Note>}
         {me.providerId && <Card title={t("My patients today")} flush><Table caption="My patients today" head={["Time", "Patient", "Status", ""]} empty="No appointments today." rows={day.map((a) => [time(a.appt_datetime), <><strong>{a.first_name} {a.last_name}</strong> <span className="text-muted">{a.mrn}</span></>, <Status key="s" value={a.checked_in ? "Checked in" : a.status} />, <Link key="l" className="link" href={`/staff/patients/${a.patient_id}`}>Open chart<span className="sr-only"> of {a.first_name} {a.last_name}</span></Link>])} /></Card>}

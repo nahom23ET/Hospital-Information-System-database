@@ -85,7 +85,7 @@ export function Stat({ label, value, note, href, tone }: { label: string; value:
   const body = (
     <>
       <span className="block text-sm font-semibold text-muted">{label}</span>
-      <span className={`mt-1 block text-3xl font-bold ${tone === "bad" ? "text-bad" : tone === "warn" ? "text-warn" : ""}`}>{value}</span>
+      <span className={`mt-1 block break-words text-2xl font-bold sm:text-3xl ${tone === "bad" ? "text-bad" : tone === "warn" ? "text-warn" : ""}`}>{value}</span>
       {note && <span className="mt-1 block text-sm text-muted">{note}</span>}
     </>
   );

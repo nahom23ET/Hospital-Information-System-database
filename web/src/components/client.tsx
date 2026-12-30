@@ -24,15 +24,20 @@ export function Announcer() {
 export function ActionForm({ action, submit, children, tone = "primary", onDone, inline, busy = "Saving…", confirm }: {
   action: Action; submit: string; children?: ReactNode; tone?: "primary" | "plain" | "bad"; onDone?: () => void; inline?: boolean; busy?: string; confirm?: string;
 }) {
-  const [state, run, pending] = useActionState(action, {});
+  // The result is announced here, not in an effect: a saved row often leaves the list, and this form with it, before effects run.
+  const [state, run, pending] = useActionState(async (prev: Result, fd: FormData) => {
+    const r = await action(prev, fd);
+    if (r?.ok) say?.(r.ok);
+    else if (r?.error && inline) say?.(r.error);
+    return r ?? {};
+  }, {});
   const [asking, setAsking] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const done = useRef(onDone);
   done.current = onDone;
   useEffect(() => {
-    if (state.ok) { say?.(state.ok); setAsking(false); form.current?.reset(); done.current?.(); }
-    if (state.error && inline) say?.(state.error);
-  }, [state, inline]);
+    if (state.ok) { setAsking(false); form.current?.reset(); done.current?.(); }
+  }, [state]);
   const cls = `btn btn-${tone} ${inline ? "btn-sm" : ""}`;
   return (
     <form ref={form} action={run} onSubmit={(e) => {

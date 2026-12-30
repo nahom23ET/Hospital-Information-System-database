@@ -4,30 +4,17 @@ import { getSession } from "@/lib/auth";
 import { getPrefs, getT } from "@/lib/i18n";
 import { shellLabels } from "@/lib/labels";
 import { DisplaySettings, Mark } from "@/components/shell";
+import { ACCOUNTS, MORE } from "@/lib/demo-accounts";
 import { LoginForm } from "./form";
 
 export const metadata: Metadata = { title: "Sign in" };
-
-// One ready-made account for each kind of job. Everyone uses the same demo password.
-const ACCOUNTS: [string, string, string][] = [
-  ["Patient", "william.jackson", "William Jackson"], ["Doctor", "james.wilson", "James Wilson"], ["Surgeon", "william.lewis", "William Lewis"], ["Nurse", "ava.rodriguez", "Ava Rodriguez"],
-  ["Front desk", "brianna.morris", "Brianna Morris"], ["Pharmacist", "brooklyn.torres", "Brooklyn Torres"], ["Lab technician", "aria.reed", "Aria Reed"], ["Imaging technician", "riley.rivera", "Riley Rivera"],
-  ["Billing", "aaron.ramirez", "Aaron Ramirez"], ["Human resources", "vanessa.coleman", "Vanessa Coleman"], ["Payroll", "stella.james", "Stella James"], ["Hospital manager", "marcus.bryant", "Marcus Bryant"],
-  ["System administrator", "mason.jordan", "Mason Jordan"],
-];
-const MORE: [string, string][] = [
-  ["Nurse practitioner", "amelia.green"], ["Physician assistant", "logan.carter"], ["Medical assistant", "scarlett.roberts"], ["Care technician", "chloe.parker"], ["Therapist", "joseph.sanchez"], ["Phlebotomist", "nora.morgan"],
-  ["Patient access", "madison.flores"], ["Insurance coordinator", "hazel.brooks"], ["Claims processor", "christopher.kelly"], ["Medical coder", "andrew.watson"], ["Medical records", "jonathan.butler"], ["HR staff", "chloe.sullivan"],
-  ["Department manager", "violet.sanders"], ["Compliance officer", "nathan.wallace"], ["Auditor", "claire.washington"], ["Research staff", "aria.woods"], ["IT support", "jordan.simmons"], ["Database administrator", "katherine.fisher"],
-  ["Housekeeping", "monica.hughes"], ["Transport", "cole.jenkins"], ["Security", "darnell.price"],
-];
 
 export default async function Login() {
   const s = await getSession();
   if (s) redirect(s.kind === "staff" ? "/staff" : "/portal");
   const [{ t }, prefs] = [await getT(), await getPrefs()];
   return (
-    <div className="grid min-h-dvh lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
+    <div className="grid min-h-dvh lg:grid-cols-[minmax(24rem,30rem)_minmax(0,1fr)]">
       <div className="flex flex-col bg-surface px-6 py-6 sm:px-10">
         <div className="flex items-center justify-between gap-3">
           <p className="flex items-center gap-2 text-lg font-bold"><Mark />{t("Main Hospital")}</p>

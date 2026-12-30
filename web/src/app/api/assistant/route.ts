@@ -19,6 +19,11 @@ export async function POST(req: Request) {
   const { t, lang } = await getT();
   const can = lookups(me, t, lang);
 
+  // Checked first, so an emergency never waits for a lookup or a model.
+  if (me.kind === "patient" && /chest pain|can'?t breathe|suicid|kill myself|stroke|overdose|dolor de pecho|no puedo respirar|suicid|douleur.*poitrine|respire(r)? (plus|pas)/i.test(question)) {
+    return Response.json({ text: t("This may be an emergency. Call 911 now. If you are thinking about harming yourself, call or text 988.") });
+  }
+
   // The AI model is off unless AI_ASSISTANT_MODEL is set. The daily limit keeps a public demo from running up a bill.
   const model = process.env.AI_ASSISTANT_MODEL;
   if (model) {
@@ -43,9 +48,6 @@ export async function POST(req: Request) {
     }
   }
 
-  if (/chest pain|can'?t breathe|suicid|kill myself|stroke|overdose|dolor de pecho|no puedo respirar|suicid|douleur.*poitrine|respire(r)? (plus|pas)/i.test(question)) {
-    return Response.json({ text: t("This may be an emergency. Call 911 now. If you are thinking about harming yourself, call or text 988.") });
-  }
   const hit = can.map((l) => ({ l, n: (question.match(new RegExp(l.words.source, "gi")) ?? []).length })).sort((a, b) => b.n - a.n)[0];
   if (hit?.n) return Response.json(await hit.l.run(question));
   const finder = can.find((l) => l.needsText);

@@ -25,7 +25,7 @@ export default async function Chart({ params, searchParams }: { params: Promise<
   const asked = (await searchParams).tab;
   const tab = tabs.find((x) => x.key === asked)?.key ?? "summary";
   // Every look at a chart is recorded. Repeat looks within ten minutes count once per section.
-  await q("INSERT INTO chart_access_logs (user_id, patient_id, accessed_at, section_viewed) SELECT $1, $2, localtimestamp, $3 WHERE NOT EXISTS (SELECT 1 FROM chart_access_logs WHERE user_id = $1 AND patient_id = $2 AND section_viewed = $3 AND accessed_at > localtimestamp - interval '10 minutes')", [me.userId, id, tabs.find((x) => x.key === tab)!.label]);
+  await q("INSERT INTO chart_access_logs (user_id, patient_id, accessed_at, section_viewed) SELECT $1, $2, localtimestamp, $3::varchar WHERE NOT EXISTS (SELECT 1 FROM chart_access_logs WHERE user_id = $1 AND patient_id = $2 AND section_viewed = $3::varchar AND accessed_at > localtimestamp - interval '10 minutes')", [me.userId, id, tabs.find((x) => x.key === tab)!.label]);
   const [allergies, open] = await Promise.all([
     q("SELECT pa.patient_allergy_id, al.allergen_name, pa.reaction, pa.severity FROM patient_allergies pa JOIN allergies al USING (allergy_id) WHERE patient_id = $1 AND status = 'Active'", [id]),
     one("SELECT encounter_id, encounter_type FROM encounters WHERE patient_id = $1 AND status = 'Open' AND deleted_at IS NULL ORDER BY admit_datetime DESC LIMIT 1", [id]),

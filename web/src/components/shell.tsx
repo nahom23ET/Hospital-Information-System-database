@@ -93,7 +93,7 @@ export function Shell({ brand, who, role, groups, prefs, t, children, extra }: {
   return (
     <>
       <a href="#main" className="btn btn-primary fixed left-3 top-3 z-50 -translate-y-24 focus:translate-y-0">{t.skip}</a>
-      <p className="no-print bg-warn-soft px-4 py-1.5 text-center text-sm font-semibold text-warn">{t.demo}</p>
+      <aside aria-label={t.demo.split(".")[0]} className="no-print bg-warn-soft px-4 py-1.5 text-center text-sm lg:sticky lg:top-0 lg:z-20 lg:h-[2.1rem] font-semibold text-warn">{t.demo}</aside>
       <header className="app-bar sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-line bg-surface px-4 py-2 lg:hidden">
         <button type="button" className="btn btn-plain btn-sm" onClick={() => setOpen(true)} aria-haspopup="dialog"><Menu size={20} aria-hidden />{t.menu}</button>
         <Link href={root} className="flex items-center gap-2 font-bold"><Mark />{brand}</Link>
@@ -109,9 +109,9 @@ export function Shell({ brand, who, role, groups, prefs, t, children, extra }: {
         </dialog>
       )}
       <div className="lg:grid lg:grid-cols-[17rem_minmax(0,1fr)]">
-        <nav aria-label={t.main} className="sticky top-0 hidden max-h-dvh flex-col gap-5 self-start overflow-y-auto border-r border-line bg-surface p-4 lg:flex lg:min-h-dvh">
+        <nav aria-label={t.main} className="sticky top-[2.1rem] hidden h-[calc(100dvh-2.1rem)] flex-col gap-3 self-start border-r border-line bg-surface p-4 lg:flex">
           <Link href={root} className="flex items-center gap-2 px-2 text-lg font-bold"><Mark />{brand}</Link>
-          <div className="flex-1">{nav}</div>
+          <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 py-1">{nav}</div>
           <DisplaySettings prefs={prefs} t={t} />
           {account}
         </nav>

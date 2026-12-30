@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export type Point = { x: string; y: number };
 export type Series = { name: string; points: Point[] };
@@ -18,9 +18,18 @@ export function LineChart({ title, unit = "", series, band, tableLabel = "Show a
   title: string; unit?: string; series: Series[]; band?: [number, number]; tableLabel?: string; normalLabel?: string; dateLabel?: string;
 }) {
   const [at, setAt] = useState<number | null>(null);
+  // Drawn at its real width, so the axis text stays readable on every screen.
+  const [W, setW] = useState(480);
+  const svg = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    if (!svg.current) return;
+    const o = new ResizeObserver(([e]) => { if (e.contentRect.width > 0) setW(Math.round(e.contentRect.width)); });
+    o.observe(svg.current);
+    return () => o.disconnect();
+  }, []);
   const xs = series[0]?.points.map((p) => p.x) ?? [];
   if (xs.length < 2) return null;
-  const W = 560, H = 210, L = 44, R = 14, T = 12, B = 28;
+  const H = 210, L = 44, R = 14, T = 12, B = 28;
   const all = series.flatMap((s) => s.points.map((p) => p.y)).concat(band ?? []);
   const t = ticks(Math.min(...all), Math.max(...all));
   const lo = t[0], hi = t[t.length - 1];
@@ -42,11 +51,11 @@ export function LineChart({ title, unit = "", series, band, tableLabel = "Show a
         </span>
       </figcaption>
       <p className="h-6 text-sm num text-muted" aria-hidden>{at !== null && `${xs[at]}: ${series.map((s) => `${series.length > 1 ? s.name + " " : ""}${s.points[at].y}`).join(", ")} ${unit}`}</p>
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full touch-pan-y" role="img" aria-label={`${title}. ${series.map((s) => `${s.name}: ${s.points[0].y} to ${s.points[last].y} ${unit}`).join(". ")}`} onPointerMove={move} onPointerLeave={() => setAt(null)}>
+      <svg ref={svg} viewBox={`0 0 ${W} ${H}`} height={H} className="block h-52 w-full touch-pan-y" role="img" aria-label={`${title}. ${series.map((s) => `${s.name}: ${s.points[0].y} to ${s.points[last].y} ${unit}`).join(". ")}`} onPointerMove={move} onPointerLeave={() => setAt(null)}>
         {band && <rect x={L} width={W - L - R} y={Y(Math.min(band[1], hi))} height={Math.max(0, Y(Math.max(band[0], lo)) - Y(Math.min(band[1], hi)))} fill="var(--good-soft)" />}
-        {t.map((v) => <g key={v}><line x1={L} x2={W - R} y1={Y(v)} y2={Y(v)} stroke="var(--grid)" /><text x={L - 8} y={Y(v) + 4} textAnchor="end" fontSize="12" fill="var(--muted)">{v.toLocaleString("en-US")}</text></g>)}
-        <text x={L} y={H - 6} fontSize="12" fill="var(--muted)">{xs[0]}</text>
-        <text x={W - R} y={H - 6} fontSize="12" fill="var(--muted)" textAnchor="end">{xs[last]}</text>
+        {t.map((v) => <g key={v}><line x1={L} x2={W - R} y1={Y(v)} y2={Y(v)} stroke="var(--grid)" /><text x={L - 8} y={Y(v) + 4} textAnchor="end" fontSize="13" fill="var(--muted)">{v.toLocaleString("en-US")}</text></g>)}
+        <text x={L} y={H - 6} fontSize="13" fill="var(--muted)">{xs[0]}</text>
+        <text x={W - R} y={H - 6} fontSize="13" fill="var(--muted)" textAnchor="end">{xs[last]}</text>
         {at !== null && <line x1={X(at)} x2={X(at)} y1={T} y2={H - B} stroke="var(--field)" />}
         {series.map((s, i) => (
           <g key={s.name}>
