@@ -4,7 +4,7 @@ A patient portal and a staff app built on the hospital database in this reposito
 
 ## What it does
 
-- **Anyone** can look up departments and doctors, see open times, check a price with or without insurance, and ask for an appointment. The front desk answers from its Requests page.
+- **Anyone** can look up departments and doctors, see open times, check a price with or without insurance (deductible, yearly limit and network included, all made up), and ask for an appointment. The front desk answers from its Requests page.
 - **Patients** book and cancel visits, check in, see results, medications and documents, pay bills, ask for refills and write to their care team. They can pay a bill in monthly parts and see a doctor by video. The video visit is a demo: the waiting room and the steps are real, the call is not, and no camera or microphone is used.
 - **Caregivers** switch from their own record to the record of someone they care for. The front desk gives and removes access, an adult patient can stop it, and a parent's access ends on the child's 18th birthday. The server checks it on every request.
 - **Doctors and nurses** open charts, record vital signs, write and sign notes, prescribe and order with safety checks, give medications, order labs and scans, and finish visits.

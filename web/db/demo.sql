@@ -281,7 +281,24 @@ INSERT INTO service_prices (code, service_name, kind, price) VALUES
   ('71045', 'Chest X-ray', 'Scans', 200), ('73562', 'Knee X-ray', 'Scans', 185), ('77067', 'Mammogram, both sides', 'Scans', 245), ('93306', 'Heart ultrasound', 'Scans', 620), ('70450', 'CT scan of the head', 'Scans', 690), ('71260', 'CT scan of the chest with contrast', 'Scans', 820), ('70551', 'MRI of the brain', 'Scans', 1250), ('72148', 'MRI of the lower back', 'Scans', 1180),
   ('93000', 'Heart tracing (ECG)', 'Tests', 120), ('85025', 'Complete blood count', 'Tests', 45), ('80061', 'Cholesterol test', 'Tests', 60), ('83036', 'Diabetes blood test (A1C)', 'Tests', 55), ('94010', 'Breathing test', 'Tests', 140), ('95816', 'Brain wave test (EEG)', 'Tests', 410),
   ('20610', 'Joint injection', 'Treatments', 260), ('43235', 'Upper stomach camera exam', 'Treatments', 1450), ('90471', 'Vaccine visit', 'Treatments', 85);
-INSERT INTO plan_benefits SELECT insurance_id, CASE WHEN plan_name ~* 'hmo|medicaid' THEN 20 WHEN plan_name ~* 'premium|plus|choice' THEN 30 ELSE 40 END, CASE WHEN plan_name ~* 'premium|plus|advantage' THEN 10 ELSE 20 END FROM insurance_plans;
+UPDATE service_prices SET is_preventive = code IN ('99393', '77067', '90471'), is_emergency = code = '99283';
+-- All amounts are made up, except Medicare Part B, which uses its real 2026 deductible, 20 percent share and lack of a yearly limit.
+INSERT INTO plan_benefits (insurance_id, covers_outpatient, hospital_in_network, visit_copay, emergency_copay, patient_percent, deductible, out_of_pocket_max, out_percent, out_deductible, out_max) VALUES
+  (1, true, true, 40, 350, 20, 1500, 7000, 40, 3000, 14000), (2, true, true, 25, 250, 10, 500, 4000, 30, 1000, 8000), (3, true, true, 20, 250, 20, 1200, 6000, NULL, NULL, NULL),
+  (4, true, true, 20, 200, 10, 750, 4500, NULL, NULL, NULL), (5, true, true, 30, 300, 10, 1000, 5000, 40, 2000, 10000), (6, true, true, 30, 300, 10, 800, 4500, 30, 1600, 9000),
+  (7, true, true, 20, 250, 20, 1000, 5500, NULL, NULL, NULL), (8, true, true, 35, 350, 20, 2500, 8000, NULL, NULL, NULL), (9, true, true, 40, 300, 20, 1500, 6500, 40, 3000, 13000),
+  (10, true, true, 30, 300, 10, 900, 4800, 30, 1800, 9600), (11, true, true, 20, 250, 20, 1500, 6500, NULL, NULL, NULL), (12, true, true, 30, 300, 10, 1200, 5500, NULL, NULL, NULL),
+  (13, true, true, 30, 300, 10, 1000, 5000, 30, 2000, 10000), (14, true, false, 20, 250, 20, 1300, 6000, NULL, NULL, NULL), (15, true, true, 35, 350, 20, 2200, 7500, NULL, NULL, NULL),
+  (16, true, true, 40, 400, 30, 3000, 8500, NULL, NULL, NULL), (17, true, true, 30, 250, 10, 600, 4000, 30, 1200, 8000), (18, true, true, 40, 350, 20, 2000, 7500, NULL, NULL, NULL),
+  (19, false, true, NULL, NULL, 0, 0, NULL, NULL, NULL, NULL), (20, true, true, NULL, NULL, 20, 283, NULL, 20, 283, NULL), (21, true, true, 20, 120, 20, 0, 5000, NULL, NULL, NULL),
+  (22, false, true, NULL, NULL, 0, 0, NULL, NULL, NULL, NULL), (23, true, true, 4, 8, 0, 0, 250, NULL, NULL, NULL), (24, true, true, 2, 5, 0, 0, 250, NULL, NULL, NULL),
+  (25, true, false, 20, 250, 20, 1000, 5500, NULL, NULL, NULL), (26, true, false, 15, 200, 10, 250, 3500, NULL, NULL, NULL), (27, true, true, 20, 120, 10, 0, 4500, NULL, NULL, NULL),
+  (28, true, false, 35, 300, 20, 1000, 6000, 40, 2500, 12000), (29, true, true, 25, 75, 0, 0, 3000, NULL, NULL, NULL), (30, true, true, 35, 100, 20, 350, 3500, 25, 700, 7000);
+-- Each patient starts at a different point: nothing paid, part of the deductible, all of it, or the yearly limit reached.
+INSERT INTO plan_year_spending (patient_id, insurance_id, plan_year, toward_deductible, copays)
+SELECT patient_id, insurance_id, extract(year FROM current_date), CASE WHEN patient_id % 20 = 4 THEN coalesce(d.lim, d.ded) ELSE round(d.ded * (ARRAY[0, 0.3, 0.55, 0.8, 1])[patient_id % 5 + 1], 0) END, CASE WHEN patient_id % 5 = 0 THEN 0 ELSE 15 * (patient_id % 9) END
+FROM (SELECT DISTINCT patient_id, insurance_id FROM patient_insurance WHERE deleted_at IS NULL) p JOIN plan_benefits b USING (insurance_id)
+CROSS JOIN LATERAL (SELECT CASE WHEN hospital_in_network OR out_percent IS NULL THEN deductible ELSE out_deductible END AS ded, CASE WHEN hospital_in_network OR out_percent IS NULL THEN out_of_pocket_max ELSE out_max END AS lim) d;
 
 -- ---------- video visits and requests ----------
 DO $$ DECLARE a int; BEGIN

@@ -106,21 +106,94 @@ CREATE TABLE service_prices (
   code varchar(50) PRIMARY KEY,
   service_name varchar(150) NOT NULL,
   kind text NOT NULL CHECK (kind IN ('Visits', 'Scans', 'Tests', 'Treatments')),
-  price numeric(10,2) NOT NULL CHECK (price > 0)
+  price numeric(10,2) NOT NULL CHECK (price > 0),
+  is_preventive boolean NOT NULL DEFAULT false,
+  is_emergency boolean NOT NULL DEFAULT false
 );
+-- What each plan asks the patient to pay in one calendar year. No out_of_pocket_max means the plan has no yearly limit, as in Medicare Part B.
+-- No out_percent means the plan pays nothing outside its network, except in an emergency.
 CREATE TABLE plan_benefits (
   insurance_id int PRIMARY KEY REFERENCES insurance_plans,
-  visit_copay numeric(10,2) NOT NULL,
-  patient_percent int NOT NULL CHECK (patient_percent BETWEEN 0 AND 100)
+  covers_outpatient boolean NOT NULL DEFAULT true,
+  hospital_in_network boolean NOT NULL DEFAULT true,
+  visit_copay numeric(10,2) CHECK (visit_copay >= 0),
+  emergency_copay numeric(10,2) CHECK (emergency_copay >= 0),
+  patient_percent int NOT NULL CHECK (patient_percent BETWEEN 0 AND 100),
+  deductible numeric(10,2) NOT NULL CHECK (deductible >= 0),
+  out_of_pocket_max numeric(10,2),
+  out_percent int CHECK (out_percent BETWEEN 0 AND 100),
+  out_deductible numeric(10,2),
+  out_max numeric(10,2),
+  CHECK (out_of_pocket_max >= deductible AND out_max >= out_deductible),
+  CHECK ((out_percent IS NULL) = (out_deductible IS NULL))
 );
--- The insurer's agreed price comes from its contract when there is one. Otherwise it is a typical 40 percent below the full price.
-CREATE FUNCTION estimate_price(p_code text, p_ins int) RETURNS TABLE (full_price numeric, agreed_price numeric, has_contract boolean, you_pay numeric, visit_copay numeric, patient_percent int, kind text) LANGUAGE sql STABLE AS $$
-  SELECT s.price, x.agreed, x.contract IS NOT NULL, least(CASE WHEN s.kind = 'Visits' THEN b.visit_copay ELSE round(x.agreed * b.patient_percent / 100, 2) END, x.agreed), b.visit_copay, b.patient_percent, s.kind
-  FROM service_prices s JOIN plan_benefits b ON b.insurance_id = p_ins
-  CROSS JOIN LATERAL (SELECT contract_price(p_ins, s.code, current_date) AS contract) c
-  CROSS JOIN LATERAL (SELECT c.contract, least(coalesce(c.contract, round(s.price * 0.6, 2)), s.price) AS agreed) x
-  WHERE s.code = p_code
-$$;
+-- What a patient already paid this year at other clinics and pharmacies. The bills from this hospital are added in v_plan_year.
+CREATE TABLE plan_year_spending (
+  patient_id int NOT NULL REFERENCES patients,
+  insurance_id int NOT NULL REFERENCES insurance_plans,
+  plan_year int NOT NULL,
+  toward_deductible numeric(10,2) NOT NULL DEFAULT 0 CHECK (toward_deductible >= 0),
+  copays numeric(10,2) NOT NULL DEFAULT 0 CHECK (copays >= 0),
+  PRIMARY KEY (patient_id, insurance_id, plan_year)
+);
+-- How far each patient is this year. When this hospital is outside the network, these are the plan's separate out-of-network amounts.
+CREATE VIEW v_plan_year AS
+SELECT pi.patient_id, pi.insurance_id, d.deductible, d.yearly_limit,
+       least(d.deductible, coalesce(s.toward_deductible, 0) + coalesce(c.here, 0)) AS deductible_met,
+       least(d.yearly_limit, coalesce(s.toward_deductible, 0) + coalesce(s.copays, 0) + coalesce(c.here, 0)) AS spent
+FROM (SELECT DISTINCT patient_id, insurance_id FROM patient_insurance WHERE deleted_at IS NULL) pi
+JOIN plan_benefits b USING (insurance_id)
+CROSS JOIN LATERAL (SELECT b.hospital_in_network OR b.out_percent IS NULL AS usual) u
+CROSS JOIN LATERAL (SELECT CASE WHEN u.usual THEN b.deductible ELSE b.out_deductible END AS deductible, CASE WHEN u.usual THEN b.out_of_pocket_max ELSE b.out_max END AS yearly_limit) d
+LEFT JOIN plan_year_spending s ON s.patient_id = pi.patient_id AND s.insurance_id = pi.insurance_id AND s.plan_year = extract(year FROM current_date)
+LEFT JOIN LATERAL (SELECT sum(v.total_amount - v.insurance_paid) AS here FROM v_claim_balance v
+  WHERE v.patient_id = pi.patient_id AND v.insurance_id = pi.insurance_id AND v.claim_status IN ('Paid', 'Partially Paid') AND v.admit_datetime >= date_trunc('year', current_date)) c ON true;
+
+-- Works out a price the way an insurer does: the agreed price, then the deductible, then the copay or percentage, then the yearly limit.
+-- The agreed price comes from the insurer's contract when there is one. Otherwise it is a typical 40 percent below the full price.
+-- p_in_network NULL means use the plan's real status with this hospital.
+CREATE FUNCTION estimate_price(p_code text, p_ins int, p_deductible_met numeric DEFAULT 0, p_spent numeric DEFAULT 0, p_in_network boolean DEFAULT NULL,
+  OUT full_price numeric, OUT agreed_price numeric, OUT has_contract boolean, OUT in_network boolean, OUT is_emergency boolean, OUT rule text, OUT copay numeric, OUT percent int,
+  OUT deductible numeric, OUT yearly_limit numeric, OUT deductible_part numeric, OUT share_part numeric, OUT limit_saving numeric, OUT extra_part numeric, OUT you_pay numeric, OUT insurer_pays numeric)
+LANGUAGE plpgsql STABLE AS $$
+DECLARE s service_prices; b plan_benefits; v_contract numeric; v_as_in boolean;
+BEGIN
+  SELECT * INTO s FROM service_prices x WHERE x.code = p_code;
+  SELECT * INTO b FROM plan_benefits x WHERE x.insurance_id = p_ins;
+  IF s.code IS NULL OR b.insurance_id IS NULL THEN RETURN; END IF;
+  full_price := s.price; is_emergency := s.is_emergency; in_network := coalesce(p_in_network, b.hospital_in_network);
+  v_as_in := in_network OR s.is_emergency;  -- By law an emergency costs the patient the same outside the network.
+  v_contract := CASE WHEN in_network THEN contract_price(p_ins, p_code, current_date) END;
+  has_contract := v_contract IS NOT NULL;
+  agreed_price := least(coalesce(v_contract, round(s.price * 0.6, 2)), s.price);
+  deductible_part := 0; share_part := 0; limit_saving := 0; extra_part := 0;
+
+  IF NOT b.covers_outpatient OR (NOT v_as_in AND b.out_percent IS NULL) THEN
+    rule := CASE WHEN b.covers_outpatient THEN 'Not covered' ELSE 'Other care only' END;
+    agreed_price := s.price; you_pay := s.price; insurer_pays := 0;
+    RETURN;
+  END IF;
+
+  deductible := CASE WHEN v_as_in THEN b.deductible ELSE b.out_deductible END;
+  yearly_limit := CASE WHEN v_as_in THEN b.out_of_pocket_max ELSE b.out_max END;
+  percent := CASE WHEN v_as_in THEN b.patient_percent ELSE b.out_percent END;
+  copay := CASE WHEN NOT v_as_in THEN NULL WHEN s.is_emergency THEN b.emergency_copay WHEN s.kind = 'Visits' THEN b.visit_copay END;
+  IF s.is_preventive AND v_as_in THEN rule := 'Preventive';
+  ELSIF copay IS NOT NULL THEN rule := 'Copay'; share_part := least(copay, agreed_price);
+  ELSE
+    rule := 'Percent';
+    deductible_part := least(agreed_price, greatest(deductible - greatest(p_deductible_met, 0), 0));
+    share_part := round((agreed_price - deductible_part) * percent / 100, 2);
+  END IF;
+  IF yearly_limit IS NOT NULL THEN
+    -- What counts toward the deductible always counts toward the limit too.
+    limit_saving := greatest(deductible_part + share_part - greatest(yearly_limit - greatest(p_spent, least(p_deductible_met, deductible), 0), 0), 0);
+  END IF;
+  -- Outside the network the hospital may bill the rest of its price, and the limit does not cover that.
+  extra_part := CASE WHEN v_as_in THEN 0 ELSE s.price - agreed_price END;
+  you_pay := deductible_part + share_part - limit_saving + extra_part;
+  insurer_pays := agreed_price - (deductible_part + share_part - limit_saving);
+END $$;
 
 -- ---------- video visits ----------
 ALTER TABLE telehealth_sessions ADD joined_at timestamp(0);
