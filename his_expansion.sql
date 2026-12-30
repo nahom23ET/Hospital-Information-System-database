@@ -1,6 +1,6 @@
 -- Hospital Information System: expansion to a multi-hospital health system
 --
--- Run after dump.sql and his_features.sql:
+-- Run after dump.sql, his_features.sql and his_sample_data_corrections.sql:
 --   mysql -u root -p < his_expansion.sql
 --
 -- Adds hospitals, medication safety, the long-term health record, imaging,

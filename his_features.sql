@@ -3,7 +3,7 @@
 -- Run after dump.sql:
 --   mysql -u root -p < his_features.sql
 --
--- Safe to run again. It adds 5 views, 4 procedures and the triggers below,
+-- Safe to run again. It adds 5 views, 5 procedures and the triggers below,
 -- and replaces the 5 insert-only audit triggers that come with dump.sql.
 --
 -- To record who made a change, set the staff user first in the same connection:
