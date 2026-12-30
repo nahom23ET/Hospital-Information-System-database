@@ -1,7 +1,8 @@
 "use server";
 import { needProvider, Problem, staffAction, type Result } from "@/lib/action";
-import { today } from "@/lib/format";
+import { age, today } from "@/lib/format";
 import { flagFor } from "@/lib/flag";
+import { dangers } from "@/lib/vitals";
 
 const SEX = ["F", "M", "Other"] as const;
 const ROUTES = ["PO", "IV", "IM", "SubQ", "SL", "INH", "Topical"] as const;
@@ -29,6 +30,7 @@ export async function createPatient(_: Result, fd: FormData) {
     const plan = f.optId("insurance");
     if (plan) await db.q("INSERT INTO patient_insurance (patient_id, insurance_id, policy_number, is_primary, effective_date) VALUES ($1, $2, $3, true, current_date)", [p!.patient_id, plan, f.text("policy", "Policy number", 100)]);
     const request = f.optId("request");
+    if (f.opt("walkin")) return { go: `/staff/waiting/new?patient=${p!.patient_id}` };
     return { go: request ? `/staff/appointments/new?request=${request}&patient=${p!.patient_id}` : `/staff/patients/${p!.patient_id}` };
   });
 }
@@ -90,15 +92,24 @@ export async function closeVisit(_: Result, fd: FormData) {
 }
 export async function recordVitals(_: Result, fd: FormData) {
   return staffAction("record_vitals", fd, async (db, f, me) => {
-    const v = await openVisit(db, f.id("visit"));
+    // Vital signs belong to an open visit, or to a check-in when the doctor has not started the visit yet.
+    const checkin = f.optId("checkin");
+    const c = checkin ? await db.one("SELECT c.patient_id, c.status, c.triage_level FROM check_ins c WHERE checkin_id = $1 FOR UPDATE", [checkin]) : undefined;
+    if (checkin && (!c || c.status === "Left")) throw new Problem("This patient is no longer waiting");
+    const started = checkin ? await db.one("SELECT encounter_id FROM encounters WHERE checkin_id = $1 AND deleted_at IS NULL", [checkin]) : undefined;
+    const v = started ? await openVisit(db, started.encounter_id) : checkin ? { encounter_id: null, patient_id: c!.patient_id } : await openVisit(db, f.id("visit"));
     const kg = f.optNum("weight", "Weight", 0.3, 500), cm = f.optNum("height", "Height", 20, 260);
     const vals = [f.optNum("temp", "Temperature", 25, 45), f.optNum("hr", "Heart rate", 0, 300), f.optNum("rr", "Breathing rate", 0, 100), f.optNum("sys", "Upper pressure", 30, 300), f.optNum("dia", "Lower pressure", 10, 200), f.optNum("spo2", "Oxygen", 0, 100), kg, cm];
     if (vals.every((x) => x === null)) throw new Problem("Enter at least one measurement");
     if ((vals[3] === null) !== (vals[4] === null)) throw new Problem("Enter both blood pressure numbers");
     if (vals[3] !== null && vals[3] <= vals[4]!) throw new Problem("The upper pressure must be higher than the lower one");
-    await db.q(`INSERT INTO vital_signs (encounter_id, recorded_by_employee_id, temperature, heart_rate, respiratory_rate, systolic_bp, diastolic_bp, oxygen_saturation, weight_kg, height_cm, bmi, recorded_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, localtimestamp)`, [v.encounter_id, me.employeeId, ...vals, kg && cm ? Math.min(Math.round((kg / (cm / 100) ** 2) * 100) / 100, 999) : null]);
-    return "Vital signs saved";
+    const saved = await db.one(`INSERT INTO vital_signs (encounter_id, checkin_id, recorded_by_employee_id, temperature, heart_rate, respiratory_rate, systolic_bp, diastolic_bp, oxygen_saturation, weight_kg, height_cm, bmi, recorded_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, localtimestamp) RETURNING *`, [v.encounter_id, checkin, me.employeeId, ...vals, kg && cm ? Math.min(Math.round((kg / (cm / 100) ** 2) * 100) / 100, 999) : null]);
+    const p = await db.one("SELECT dob FROM patients WHERE patient_id = $1", [v.patient_id]);
+    const danger = dangers(saved!, age(p!.dob));
+    if (!checkin) return danger.length ? `Vital signs saved. Tell the doctor now: ${danger.join(", ")}` : "Vital signs saved";
+    await db.q("UPDATE check_ins SET triage_level = $2 WHERE checkin_id = $1", [checkin, danger.length ? "High" : f.pick("triage", ["Low", "Medium", "High"] as const, "How urgent")]);
+    return danger.length ? `Saved and marked as high urgency: ${danger.join(", ")}. Tell the doctor now` : "Vital signs saved. The doctor can see them now";
   });
 }
 export async function writeNote(_: Result, fd: FormData) {

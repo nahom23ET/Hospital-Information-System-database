@@ -17,7 +17,7 @@ export default async function Health() {
     q("SELECT * FROM patient_problems WHERE patient_id = $1 ORDER BY status, onset_date DESC", p),
     q("SELECT a.allergen_name, pa.* FROM patient_allergies pa JOIN allergies a USING (allergy_id) WHERE pa.patient_id = $1 AND pa.status = 'Active'", p),
     q("SELECT i.*, v.vaccine_name FROM patient_immunizations i JOIN vaccines v USING (vaccine_id) WHERE patient_id = $1 ORDER BY administered_on DESC", p),
-    q("SELECT vs.* FROM vital_signs vs JOIN encounters e USING (encounter_id) WHERE e.patient_id = $1 AND systolic_bp IS NOT NULL ORDER BY recorded_at DESC LIMIT 20", p),
+    q("SELECT v.* FROM vital_signs v LEFT JOIN encounters e USING (encounter_id) LEFT JOIN check_ins c ON c.checkin_id = v.checkin_id WHERE coalesce(e.patient_id, c.patient_id) = $1 AND systolic_bp IS NOT NULL ORDER BY recorded_at DESC LIMIT 20", p),
     q("SELECT * FROM patient_devices WHERE patient_id = $1 AND removed_on IS NULL", p),
     q("SELECT * FROM patient_family_history WHERE patient_id = $1", p),
   ]);

@@ -220,6 +220,17 @@ BEGIN
   UPDATE telehealth_sessions SET started_at = localtimestamp WHERE appointment_id = p_appointment;
 END $$;
 
+-- ---------- waiting room ----------
+ALTER TABLE check_ins ADD department_id int REFERENCES departments;  -- Only for a walk-in. An appointment has its own.
+-- Everyone who checked in during the last day: first a nurse, then the doctor.
+CREATE VIEW v_waiting_room AS
+SELECT c.checkin_id, c.patient_id, c.appointment_id, c.checkin_time, c.triage_level, c.symptoms, coalesce(a.department_id, c.department_id) AS department_id,
+       coalesce(e.attending_provider_id, a.provider_id) AS provider_id, e.encounter_id,
+       CASE WHEN e.status = 'Closed' THEN 'Done' WHEN e.encounter_id IS NOT NULL THEN 'With doctor' WHEN EXISTS (SELECT 1 FROM vital_signs v WHERE v.checkin_id = c.checkin_id) THEN 'Ready' ELSE 'Nurse' END AS stage
+FROM check_ins c LEFT JOIN appointments a USING (appointment_id) LEFT JOIN encounters e ON e.checkin_id = c.checkin_id AND e.deleted_at IS NULL
+WHERE c.status IN ('Waiting', 'In Progress') AND c.checkin_time > localtimestamp - interval '1 day' AND a.status IS DISTINCT FROM 'Cancelled'
+  AND NOT EXISTS (SELECT 1 FROM telehealth_sessions t WHERE t.appointment_id = c.appointment_id);
+
 DO $$ DECLARE t text; k text; BEGIN
   FOR t, k IN VALUES ('appointment_requests', 'request_id'), ('patient_proxies', 'proxy_id'), ('payment_plans', 'plan_id'), ('telehealth_sessions', 'telehealth_session_id') LOOP
     EXECUTE format('CREATE TRIGGER z_audit AFTER INSERT OR UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION audit_row(%L)', t, k);

@@ -3,11 +3,12 @@ import { notFound } from "next/navigation";
 import { staff } from "@/lib/auth";
 import { one, q } from "@/lib/db";
 import { getT } from "@/lib/i18n";
-import { addDays, dayTime, frequency, route, today } from "@/lib/format";
+import { addDays, age, dayTime, frequency, route, today } from "@/lib/format";
 import { conditions, doctors, medications } from "@/lib/options";
 import { addDiagnosis, addProcedure, amendNote, changeOrder, closeVisit, orderLab, orderScan, recordVitals, refer, signNote, writeNote } from "@/actions/care";
 import { ResultTrend } from "@/components/result-trend";
 import { ActionForm, FormDialog } from "@/components/client";
+import { readings, VitalFields } from "@/components/vitals";
 import { MedicationForm } from "@/components/med-forms";
 import { Area, Card, Empty, Facts, Hidden, Input, Note, PageHead, Pair, Select, Stack, Status, Table } from "@/components/ui";
 
@@ -19,16 +20,17 @@ export default async function Visit({ params }: { params: Promise<{ id: string }
   const { id } = await params;
   if (!/^\d{1,9}$/.test(id)) notFound();
   const v = await one(
-    `SELECT e.*, p.first_name, p.last_name, p.mrn, vp.provider_name, d.department_name, r.room_number, b.bed_label
+    `SELECT e.*, p.first_name, p.last_name, p.mrn, p.dob, vp.provider_name, ci.symptoms, ci.triage_level, d.department_name, r.room_number, b.bed_label
      FROM encounters e JOIN patients p USING (patient_id) LEFT JOIN v_provider vp ON vp.provider_id = e.attending_provider_id LEFT JOIN departments d ON d.department_id = e.department_id
      LEFT JOIN rooms r ON r.room_id = e.room_id LEFT JOIN bed_assignments ba ON ba.encounter_id = e.encounter_id AND ba.released_at IS NULL LEFT JOIN beds b USING (bed_id)
+     LEFT JOIN check_ins ci ON ci.checkin_id = e.checkin_id
      WHERE e.encounter_id = $1 AND e.deleted_at IS NULL`, [id]);
   if (!v) notFound();
   const { t, lang } = await getT();
   const open = v.status === "Open", can = (p: string) => me.perms.has(p), doctor = me.providerId !== null;
   const [allergies, vitals, notes, dx, procs, orders, rx, labs, scans, referrals, meds, codes, types, tests, scanKinds, cpts, alerts, docs, past] = await Promise.all([
     q("SELECT al.allergen_name FROM patient_allergies pa JOIN allergies al USING (allergy_id) WHERE patient_id = $1 AND status = 'Active'", [v.patient_id]),
-    q("SELECT * FROM vital_signs WHERE encounter_id = $1 ORDER BY recorded_at DESC LIMIT 12", [id]),
+    q("SELECT v.*, concat(e.first_name, ' ', e.last_name) AS taken_by FROM vital_signs v LEFT JOIN employees e ON e.employee_id = v.recorded_by_employee_id WHERE encounter_id = $1 ORDER BY recorded_at DESC LIMIT 12", [id]),
     can("view_clinical_notes") ? q("SELECT n.*, nt.note_type_name, v.provider_name, (SELECT count(*) FROM clinical_note_amendments a WHERE a.note_id = n.note_id) AS changes FROM clinical_notes n LEFT JOIN note_types nt USING (note_type_id) LEFT JOIN v_provider v ON v.provider_id = n.provider_id WHERE encounter_id = $1 ORDER BY created_at DESC", [id]) : none,
     can("view_diagnoses") ? q("SELECT d.*, coalesce(d.description, i.description) AS name FROM diagnoses d LEFT JOIN icd10_codes i USING (icd10_code) WHERE encounter_id = $1 ORDER BY diagnosed_datetime", [id]) : none,
     q("SELECT * FROM procedures WHERE encounter_id = $1 ORDER BY procedure_datetime", [id]),
@@ -58,11 +60,11 @@ export default async function Visit({ params }: { params: Promise<{ id: string }
       <Stack>
         {allergyNames.length > 0 && <Note tone="bad"><strong>Allergies: {allergyNames.join(", ")}</strong></Note>}
         {alerts.length > 0 && <Note tone="warn"><strong>{alerts.length === 1 ? "1 open safety alert." : `${alerts.length} open safety alerts.`}</strong> {alerts[0].message} <Link className="link" href="/staff/alerts">Review alerts</Link></Note>}
-        <Card><Facts cols={3} items={[["Status", <Status key="s" value={v.status} />], ["Doctor", v.provider_name], ["Department", v.department_name], ["Room and bed", [v.room_number && `Room ${v.room_number}`, v.bed_label && `bed ${v.bed_label}`].filter(Boolean).join(", ") || "None"], ["Ended", v.discharge_datetime ? dayTime(v.discharge_datetime) : "Still open"], ["Went to", v.discharge_disposition]]} /></Card>
+        <Card><Facts cols={3} items={[["Status", <Status key="s" value={v.status} />], ["Doctor", v.provider_name], ["Department", v.department_name], ["Room and bed", [v.room_number && `Room ${v.room_number}`, v.bed_label && `bed ${v.bed_label}`].filter(Boolean).join(", ") || "None"], ["Ended", v.discharge_datetime ? dayTime(v.discharge_datetime) : "Still open"], ["Went to", v.discharge_disposition], ...(v.symptoms ? [["Why they came", v.symptoms], ["Urgency", v.triage_level]] as [string, string][] : [])]} /></Card>
 
         <Card title="Vital signs" flush action={open && can("record_vitals") && <FormDialog small tone="primary" open="Record" title="Record vital signs" action={recordVitals} submit="Save">
-          {visit}<Pair><Input label="Upper blood pressure" name="sys" type="number" inputMode="numeric" /><Input label="Lower blood pressure" name="dia" type="number" inputMode="numeric" /></Pair><Pair><Input label="Heart rate (bpm)" name="hr" type="number" /><Input label="Breaths per minute" name="rr" type="number" /></Pair><Pair><Input label="Temperature (°C)" name="temp" type="number" step="0.1" /><Input label="Oxygen (%)" name="spo2" type="number" step="0.1" /></Pair><Pair><Input label="Weight (kg)" name="weight" type="number" step="0.1" /><Input label="Height (cm)" name="height" type="number" step="0.1" /></Pair>
-        </FormDialog>}><Table caption="Vital signs" head={["When", "Blood pressure", "Heart", "Breathing", "Temperature", "Oxygen", "Weight"]} rows={vitals.map((x) => [dayTime(x.recorded_at), x.systolic_bp && `${x.systolic_bp}/${x.diastolic_bp}`, x.heart_rate, x.respiratory_rate, x.temperature && `${x.temperature} °C`, x.oxygen_saturation && `${x.oxygen_saturation}%`, x.weight_kg && `${x.weight_kg} kg`])} /></Card>
+          {visit}<VitalFields />
+        </FormDialog>}><Table caption="Vital signs" head={["When", "Blood pressure", "Heart", "Breathing", "Temperature", "Oxygen", "Weight", "Taken by"]} rows={vitals.map((x) => [dayTime(x.recorded_at), ...readings(x, age(v.dob)).map(([, r]) => r), x.taken_by])} /></Card>
 
         {can("view_medications") && <Card title="Medications" flush action={meds.length > 0 && <>{open && <MedicationForm kind="hospital" visit={Number(id)} meds={meds as never} allergies={allergyNames} />}<MedicationForm kind="home" visit={Number(id)} meds={meds as never} allergies={allergyNames} /></>}>
           <h3 className="px-4 pt-4 font-semibold">During this stay</h3>

@@ -4,6 +4,7 @@ import { q } from "@/lib/db";
 import { getT } from "@/lib/i18n";
 import { longDay, time, today } from "@/lib/format";
 import { worklist } from "@/lib/assistant";
+import { Refresh } from "@/components/video-client";
 import { Card, Note, PageHead, Stack, Stat, Status, Table } from "@/components/ui";
 
 export default async function StaffHome({ searchParams }: { searchParams: Promise<{ denied?: string }> }) {
@@ -20,6 +21,7 @@ export default async function StaffHome({ searchParams }: { searchParams: Promis
     <>
       <PageHead title={t("Hello, {name}", { name: me.name.split(" ")[0] })} sub={`${longDay(today(), lang)}. ${me.position}`} />
       <Stack>
+        {(me.perms.has("record_vitals") || me.perms.has("edit_appointments")) && <Refresh every={20} again={t("Check again")} />}
         {denied && <Note tone="warn">{t("Your role can't open that page.")}</Note>}
         {open.length > 0 && <section aria-labelledby="work"><h2 id="work" className="mb-3 text-lg font-bold">{t("Waiting for you")}</h2><div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">{open.map((w) => <Stat key={w.label} label={t(w.label)} value={w.count} href={w.href} tone={w.tone} />)}</div></section>}
         {clear.length > 0 && <p className="text-muted">{t("All clear")}: {clear.map((w) => t(w.label).toLowerCase()).join(", ")}.</p>}

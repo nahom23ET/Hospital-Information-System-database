@@ -4,18 +4,18 @@ import { useEffect, useRef, useState } from "react";
 import { Volume2 } from "lucide-react";
 
 /** Looks for news every few seconds while the page is in view. It gives up after ten minutes, so a forgotten tab stays quiet. */
-export function Refresh({ again }: { again: string }) {
+export function Refresh({ again, every = 5 }: { again: string; every?: number }) {
   const router = useRouter();
   const [round, setRound] = useState(0), [stopped, setStopped] = useState(false);
   useEffect(() => {
-    let left = 120;
+    let left = 600 / every;
     const timer = setInterval(() => {
       if (document.hidden) return;
       if (left-- <= 0) { clearInterval(timer); setStopped(true); return; }
       router.refresh();
-    }, 5000);
+    }, every * 1000);
     return () => clearInterval(timer);
-  }, [router, round]);
+  }, [router, round, every]);
   return stopped ? <button type="button" className="btn btn-plain" onClick={() => { setStopped(false); setRound(round + 1); router.refresh(); }}>{again}</button> : null;
 }
 

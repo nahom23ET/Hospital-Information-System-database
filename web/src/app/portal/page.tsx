@@ -2,16 +2,18 @@ import Link from "next/link";
 import { patient } from "@/lib/auth";
 import { one, q } from "@/lib/db";
 import { getT } from "@/lib/i18n";
-import { day, frequency, longDay, money, time, today } from "@/lib/format";
+import { age, day, frequency, longDay, money, time, today } from "@/lib/format";
 import { ResultTrend } from "@/components/result-trend";
-import { Badge, Card, Hidden, PageHead, Stack, Stat, Status, Area } from "@/components/ui";
+import { Badge, Card, Facts, Hidden, PageHead, Stack, Stat, Status, Area } from "@/components/ui";
+import { Refresh } from "@/components/video-client";
+import { readings } from "@/components/vitals";
 import { FormDialog } from "@/components/client";
 import { checkInOnline } from "@/actions/portal";
 
 export default async function PortalHome() {
   const me = await patient();
   const { t, lang } = await getT();
-  const [next, bills, labs, meds, msgs] = await Promise.all([
+  const [next, bills, labs, meds, msgs, here] = await Promise.all([
     one(`SELECT a.*, (SELECT state FROM v_video x WHERE x.appointment_id = a.appointment_id) AS video, v.provider_name, v.specialty, d.department_name, EXISTS (SELECT 1 FROM check_ins c WHERE c.appointment_id = a.appointment_id) AS checked_in
          FROM appointments a JOIN v_provider v USING (provider_id) LEFT JOIN departments d ON d.department_id = a.department_id
          WHERE a.patient_id = $1 AND a.status = 'Scheduled' AND a.appt_datetime >= current_date ORDER BY appt_datetime LIMIT 1`, [me.patientId]),
@@ -20,6 +22,8 @@ export default async function PortalHome() {
        WHERE e.patient_id = $1 ORDER BY r.result_datetime DESC, 1`, [me.patientId]),
     q("SELECT p.prescription_id, m.med_name, m.strength, p.dose, p.frequency FROM prescriptions p JOIN medications m USING (medication_id) WHERE p.patient_id = $1 AND p.status = 'Active' AND (p.end_date IS NULL OR p.end_date >= current_date) ORDER BY 1 DESC LIMIT 5", [me.patientId]),
     one("SELECT count(*) AS n FROM patient_messages WHERE patient_id = $1 AND sent_by = 'Provider' AND read_at IS NULL", [me.patientId]),
+    one(`SELECT w.stage, d.department_name, pr.provider_name, to_jsonb(v.*) AS vitals, p.dob FROM v_waiting_room w JOIN patients p USING (patient_id) LEFT JOIN departments d USING (department_id) LEFT JOIN v_provider pr ON pr.provider_id = w.provider_id
+         LEFT JOIN LATERAL (SELECT * FROM vital_signs WHERE checkin_id = w.checkin_id ORDER BY vital_id DESC LIMIT 1) v ON true WHERE w.patient_id = $1 AND w.stage <> 'Done' ORDER BY w.checkin_time DESC LIMIT 1`, [me.patientId]),
   ]);
   const isToday = next?.appt_datetime.slice(0, 10) === today();
   return (
@@ -28,6 +32,18 @@ export default async function PortalHome() {
         <Link href="/portal/appointments/new" className="btn btn-primary">{t("Book an appointment")}</Link>
       </PageHead>
       <Stack>
+        {here && (
+          <Card title={me.caring ? t("Today's visit") : t("Your visit today")}>
+            <ol className="grid gap-2 sm:grid-cols-3">{([["Nurse", t("A nurse takes the vital signs")], ["Ready", t("Waiting for the doctor")], ["With doctor", t("With the doctor")]] as const).map(([k, label], i, all) => {
+              const now = all.findIndex(([x]) => x === here.stage), state = i < now ? t("Done") : i === now ? t("Now") : t("Next");
+              return <li key={k} aria-current={i === now ? "step" : undefined} className={`rounded-lg border px-4 py-3 ${i === now ? "border-primary bg-primary-soft" : "border-line"}`}><span className="block text-sm text-muted">{state}</span><span className="font-semibold">{label}</span></li>;
+            })}</ol>
+            <p className="mt-3">{[t(here.department_name ?? ""), here.provider_name].filter(Boolean).join(", ")}</p>
+            {here.vitals && <div className="mt-4"><h3 className="mb-2 font-bold">{t("Measurements")}</h3><Facts cols={3} items={readings(here.vitals, age(here.dob), { bp: t("Blood pressure"), hr: t("Heart rate"), rr: t("Breathing"), temp: t("Temperature"), o2: t("Oxygen"), kg: t("Weight"), Low: t("Low"), High: t("High") })} /></div>}
+            <p className="mt-4 text-sm text-muted">{t("If you feel worse while you wait, tell the staff right away.")}</p>
+            <Refresh every={20} again={t("Check again")} />
+          </Card>
+        )}
         {next ? (
           <section className="rounded-xl bg-primary p-5 text-primary-ink" aria-labelledby="next">
             <h2 id="next" className="font-semibold">{next.video && !me.caring ? t("Your next appointment, by video") : me.caring ? t("Next appointment") : t("Your next appointment")}</h2>

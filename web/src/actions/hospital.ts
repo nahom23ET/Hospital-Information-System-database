@@ -1,5 +1,6 @@
 "use server";
 import { needProvider, Problem, staffAction, type Result } from "@/lib/action";
+import { WALK_IN } from "@/lib/waiting";
 import { isDemoAccount } from "@/lib/demo-accounts";
 
 const PROTECTED = "This is one of the shared demo sign-ins, so it can't be changed. Try another person";
@@ -71,6 +72,39 @@ export async function checkIn(_: Result, fd: FormData) {
     const r = await db.one("INSERT INTO check_ins (patient_id, appointment_id, method, status, triage_level, symptoms) SELECT patient_id, appointment_id, 'FrontDesk', 'Waiting', $2, $3 FROM appointments WHERE appointment_id = $1 AND status = 'Scheduled' RETURNING 1", [id, f.pick("triage", ["Low", "Medium", "High"] as const, "How urgent"), f.opt("symptoms", 1000)]);
     if (!r) throw new Problem("This appointment is not open");
     return "Patient checked in";
+  });
+}
+export async function checkInWalkIn(_: Result, fd: FormData) {
+  return staffAction("edit_patients", fd, async (db, f) => {
+    const patient = f.id("patient", "Patient"), department = f.id("department", "Where");
+    if (!(await db.one("SELECT 1 FROM patients WHERE patient_id = $1 AND deleted_at IS NULL FOR UPDATE", [patient]))) throw new Problem("No patient with this number");
+    if (!(await db.one("SELECT 1 FROM departments WHERE department_id = $1 AND department_name = ANY ($2)", [department, WALK_IN]))) throw new Problem("This department does not take walk-ins");
+    if (await db.one("SELECT 1 FROM encounters WHERE patient_id = $1 AND status = 'Open' AND deleted_at IS NULL", [patient])) throw new Problem("This patient already has an open visit");
+    if (await db.one("SELECT 1 FROM v_waiting_room WHERE patient_id = $1 AND stage IN ('Nurse', 'Ready')", [patient])) throw new Problem("This patient is already in the waiting room");
+    await db.q("INSERT INTO check_ins (patient_id, department_id, method, status, triage_level, symptoms) VALUES ($1, $2, 'FrontDesk', 'Waiting', $3, $4)", [patient, department, f.pick("triage", ["Low", "Medium", "High"] as const, "How urgent"), f.text("symptoms", "Why they came", 1000)]);
+    return { go: "/staff/waiting" };
+  });
+}
+export async function leaveWaiting(_: Result, fd: FormData) {
+  return staffAction("edit_patients", fd, async (db, f) => {
+    const id = f.id("checkin");
+    await db.one("SELECT 1 FROM check_ins WHERE checkin_id = $1 FOR UPDATE", [id]);
+    if (!(await db.one("SELECT 1 FROM v_waiting_room WHERE checkin_id = $1 AND stage IN ('Nurse', 'Ready')", [id]))) throw new Problem("This patient is no longer waiting");
+    await db.q("UPDATE check_ins SET status = 'Left' WHERE checkin_id = $1", [id]);
+    return "Taken off the list";
+  });
+}
+/** The doctor takes a waiting patient. The nurse's measurements move into the new visit. */
+export async function seePatient(_: Result, fd: FormData) {
+  return staffAction("create_encounters", fd, async (db, f, me) => {
+    const id = f.id("checkin"), doctor = needProvider(me);
+    await db.one("SELECT 1 FROM check_ins WHERE checkin_id = $1 FOR UPDATE", [id]);
+    const w = await db.one("SELECT w.*, d.department_name FROM v_waiting_room w LEFT JOIN departments d USING (department_id) WHERE checkin_id = $1", [id]);
+    if (!w || !["Nurse", "Ready"].includes(w.stage)) throw new Problem("Someone else already took this patient, or the patient left");
+    if (w.provider_id && w.provider_id !== doctor) throw new Problem("This patient has an appointment with another doctor");
+    const v = await db.one("SELECT start_visit($1, $2, $3, $4) AS id", [id, w.department_name === "Emergency" ? "ER" : "Outpatient", f.optId("room"), doctor]);
+    await db.q("UPDATE check_ins SET status = 'In Progress' WHERE checkin_id = $1", [id]);
+    return { go: `/staff/visits/${v!.id}` };
   });
 }
 export async function startVisit(_: Result, fd: FormData) {

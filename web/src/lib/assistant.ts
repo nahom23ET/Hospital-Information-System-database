@@ -82,6 +82,9 @@ export type Work = { label: string; count: number; href: string; tone?: "bad" | 
 export async function worklist(me: Staff): Promise<Work[]> {
   const defs: [string, Work["tone"], string, string, string, boolean?][] = [
     ["override_clinical_alerts", "bad", "Serious safety alerts to review", "/staff/alerts", "SELECT count(*) n FROM clinical_alerts WHERE status = 'Open' AND severity IN ('Contraindicated','Major')"],
+    ["create_encounters", "warn", "My patients ready to be seen", "/staff/waiting", "SELECT count(*) n FROM v_waiting_room WHERE stage = 'Ready' AND (provider_id IS NULL OR provider_id = $1)", true],
+    ["record_vitals", "warn", "Patients waiting for vital signs", "/staff/waiting", "SELECT count(*) n FROM v_waiting_room WHERE stage = 'Nurse'"],
+    ["edit_appointments", undefined, "People in the waiting room", "/staff/waiting", "SELECT count(*) n FROM v_waiting_room WHERE stage IN ('Nurse', 'Ready')"],
     ["prescribe_medications", undefined, "My appointments today", "/staff/appointments", "SELECT count(*) n FROM appointments WHERE provider_id = $1 AND appt_datetime::date = current_date AND status = 'Scheduled'", true],
     ["send_patient_messages", undefined, "Patient messages to answer", "/staff/messages", `SELECT count(*) n FROM (SELECT DISTINCT ON (patient_id, provider_id) sent_by, provider_id FROM patient_messages ORDER BY patient_id, provider_id, sent_at DESC, message_id DESC) x WHERE sent_by = 'Patient' AND ($1::int IS NULL OR provider_id = $1)`, true],
     ["sign_clinical_notes", undefined, "My notes to sign", "/staff/notes", "SELECT count(*) n FROM clinical_notes WHERE note_status = 'Draft' AND provider_id = $1", true],
@@ -106,6 +109,6 @@ export async function worklist(me: Staff): Promise<Work[]> {
     ["manage_research", undefined, "Studies open to new people", "/staff/research", "SELECT count(*) n FROM research_studies WHERE status = 'Recruiting'"],
     ["view_users", undefined, "Locked staff accounts", "/staff/users", "SELECT count(*) n FROM users WHERE account_status = 'Locked'"],
   ];
-  const mine = defs.filter(([p, , l, , , mineOnly]) => me.perms.has(p) && !(mineOnly && !me.providerId && l.startsWith("My ")));
+  const mine = defs.filter(([p, , l, , , mineOnly]) => me.perms.has(p) && !(mineOnly && !me.providerId && l.startsWith("My ")) && !(me.providerId && p === "record_vitals"));
   return Promise.all(mine.map(async ([, tone, label, href, sql, own]) => ({ label, href, tone, count: Number((await one(sql, own ? [me.providerId] : []))?.n ?? 0) })));
 }

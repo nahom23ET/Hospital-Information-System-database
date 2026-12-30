@@ -381,17 +381,21 @@ BEGIN
   UPDATE encounters SET room_id = v_bed.room_id WHERE encounter_id = p_encounter;
 END $$;
 
-CREATE FUNCTION start_visit(p_checkin int, p_type text, p_room int) RETURNS int LANGUAGE plpgsql AS $$
+-- A walk-in has no appointment, so p_provider is the doctor who takes the patient.
+CREATE FUNCTION start_visit(p_checkin int, p_type text, p_room int, p_provider int DEFAULT NULL) RETURNS int LANGUAGE plpgsql AS $$
 DECLARE v record; v_id int;
 BEGIN
-  SELECT c.patient_id, a.provider_id, a.department_id, a.appointment_id INTO v
+  SELECT c.patient_id, c.status, coalesce(a.provider_id, p_provider) AS provider_id, coalesce(a.department_id, c.department_id) AS department_id, a.appointment_id INTO v
   FROM check_ins c LEFT JOIN appointments a USING (appointment_id) WHERE c.checkin_id = p_checkin FOR UPDATE OF c;
   IF NOT FOUND THEN RAISE EXCEPTION 'No check-in with this ID'; END IF;
+  IF v.status = 'Left' THEN RAISE EXCEPTION 'This patient has left'; END IF;
   IF EXISTS (SELECT 1 FROM encounters WHERE checkin_id = p_checkin AND deleted_at IS NULL) THEN RAISE EXCEPTION 'This check-in already has a visit'; END IF;
   IF p_room IS NOT NULL AND (SELECT status FROM rooms WHERE room_id = p_room FOR UPDATE) IS DISTINCT FROM 'Available' THEN RAISE EXCEPTION 'This room is not available'; END IF;
   INSERT INTO encounters (patient_id, department_id, attending_provider_id, room_id, checkin_id, encounter_type, admit_datetime, status)
   VALUES (v.patient_id, v.department_id, v.provider_id, p_room, p_checkin, p_type, localtimestamp, 'Open') RETURNING encounter_id INTO v_id;
   UPDATE appointments SET status = 'Completed' WHERE appointment_id = v.appointment_id;
+  -- What the nurse measured in the waiting room becomes part of the visit.
+  UPDATE vital_signs SET encounter_id = v_id WHERE checkin_id = p_checkin AND encounter_id IS NULL;
   RETURN v_id;
 END $$;
 

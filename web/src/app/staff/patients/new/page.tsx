@@ -10,14 +10,15 @@ export const metadata = { title: "Register a patient" };
 export default async function NewPatient({ searchParams }: { searchParams: Search }) {
   await staff("create_patients");
   const plans = await q("SELECT insurance_id AS value, concat_ws(' ', payer_name, plan_name) AS label FROM insurance_plans ORDER BY 2");
-  const { request } = await searchParams;
+  const { request, walkin } = await searchParams;
   const r = /^\d{1,9}$/.test(request ?? "") ? await one("SELECT * FROM appointment_requests WHERE request_id = $1 AND status = 'New'", [request]) : undefined;
   const [first = "", ...rest] = (r?.full_name ?? "").split(" ");
   return (
     <>
       <PageHead title="Register a patient" sub="Use made-up details only. This is a demo." />
       <div className="max-w-2xl"><Card>
-        <ActionForm action={createPatient} submit={r ? "Register and choose a time" : "Register"}>
+        <ActionForm action={createPatient} submit={r ? "Register and choose a time" : walkin ? "Register and check in" : "Register"}>
+          {walkin && <Hidden name="walkin" value="1" />}
           {r && <Hidden name="request" value={r.request_id} />}
           <Pair><Input label="First name" name="first" required defaultValue={first} maxLength={100} /><Input label="Last name" name="last" required defaultValue={rest.join(" ")} maxLength={100} /></Pair>
           <Pair><Input label="Date of birth" name="dob" type="date" required defaultValue={r?.dob} max={today()} /><Select label="Sex" name="sex" required placeholder="Choose" options={[{ value: "F", label: "Female" }, { value: "M", label: "Male" }, "Other"]} /></Pair>

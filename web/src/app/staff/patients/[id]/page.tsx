@@ -61,7 +61,7 @@ async function Summary({ id, p, me, allergies }: { id: string; p: Awaited<Return
   const [access, problems, vitals, cover, contacts, appts, team, allergens, codes] = await Promise.all([
     q("SELECT * FROM v_live_proxy WHERE patient_id = $1 ORDER BY granted_at", [id]),
     nullIf(can("view_diagnoses"), "SELECT * FROM patient_problems WHERE patient_id = $1 ORDER BY status, onset_date DESC NULLS LAST", id),
-    nullIf(can("view_encounters"), "SELECT v.* FROM vital_signs v JOIN encounters e USING (encounter_id) WHERE e.patient_id = $1 ORDER BY recorded_at DESC LIMIT 10", id),
+    nullIf(can("view_encounters"), "SELECT v.* FROM vital_signs v LEFT JOIN encounters e USING (encounter_id) LEFT JOIN check_ins c ON c.checkin_id = v.checkin_id WHERE coalesce(e.patient_id, c.patient_id) = $1 ORDER BY recorded_at DESC LIMIT 10", id),
     q("SELECT pi.policy_number, i.payer_name, i.plan_name, pi.is_primary FROM patient_insurance pi JOIN insurance_plans i USING (insurance_id) WHERE patient_id = $1 AND pi.deleted_at IS NULL AND coalesce(expiration_date, current_date) >= current_date ORDER BY is_primary DESC", [id]),
     q("SELECT * FROM patient_emergency_contacts WHERE patient_id = $1 ORDER BY is_primary DESC", [id]),
     nullIf(can("view_appointments"), "SELECT a.*, v.provider_name FROM appointments a JOIN v_provider v USING (provider_id) WHERE patient_id = $1 AND a.status = 'Scheduled' AND appt_datetime > localtimestamp ORDER BY appt_datetime LIMIT 5", id),
