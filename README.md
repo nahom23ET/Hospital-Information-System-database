@@ -243,11 +243,12 @@ From the folder that contains `dump.sql`, run:
 ```bash
 mysql -u root -p < dump.sql
 mysql -u root -p < his_features.sql
+mysql -u root -p < his_sample_data_corrections.sql
 mysql -u root -p < his_expansion.sql
 mysql -u root -p < his_expansion_sample_data.sql   # optional, run once
 ```
 
-The dump creates the `hospital_information_system` database itself, then loads the tables, sample data, and the original views, triggers, functions, and procedures. `his_features.sql` adds room status updates, audit logging, and the views and procedures whose names start with `v_` and `sp_`. It can be run again safely. `his_expansion.sql` adds the [health system expansion](#health-system-expansion) and can also be run again safely.
+The dump creates the `hospital_information_system` database itself, then loads the tables, sample data, and the original views, triggers, functions, and procedures. `his_features.sql` adds room status updates, audit logging, and the views and procedures whose names start with `v_` and `sp_`. It can be run again safely. `his_sample_data_corrections.sql` fixes mistakes in the dump's sample data: wrong department names, drugs that did not match their doses, and drugs that conflicted with a patient's allergy. `his_expansion.sql` adds the [health system expansion](#health-system-expansion) and both can also be run again safely.
 
 > **Warning:** the dump drops and recreates its tables. If you already have a `hospital_information_system` database, back it up first. To start over after installing the expansion, drop the whole database before loading the dump again.
 
@@ -407,7 +408,8 @@ API endpoint groups: Authentication, Patient Management, Patient Portal, Check-I
 |---|---|
 | `dump.sql` | Full MySQL dump of the current database (v4 schema + sample data) |
 | `his_features.sql` | Room status, audit logging, and the `v_` views and `sp_` procedures. Run after `dump.sql` |
-| `his_expansion.sql` | The health system expansion. Run after `his_features.sql` |
+| `his_sample_data_corrections.sql` | Fixes mistakes in the sample data. Run after `his_features.sql` |
+| `his_expansion.sql` | The health system expansion. Run after `his_sample_data_corrections.sql` |
 | `his_expansion_sample_data.sql` | Made-up sample data for the expansion. Optional |
 | `his_erd.md` | Mermaid ERD source — the 66 original tables and 110 relationships |
 | `his_erd_expansion.md` | Diagrams of the 54 added tables, by area |

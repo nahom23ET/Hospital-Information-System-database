@@ -1015,6 +1015,8 @@ UPDATE medications m JOIN (
   UNION ALL SELECT 'Enoxaparin','67108' UNION ALL SELECT 'Potassium Chloride','8591' UNION ALL SELECT 'Epinephrine','3992'
   UNION ALL SELECT 'Naloxone','7242' UNION ALL SELECT 'Furosemide','4603' UNION ALL SELECT 'Spironolactone','9997'
   UNION ALL SELECT 'Allopurinol','519' UNION ALL SELECT 'Tamsulosin','77492' UNION ALL SELECT 'Sildenafil','136411'
+  UNION ALL SELECT 'Sumatriptan','37418' UNION ALL SELECT 'Clopidogrel','32968' UNION ALL SELECT 'Meclizine','6676'
+  UNION ALL SELECT 'Levetiracetam','114477'
 ) x ON x.n = m.med_name
 SET m.rxnorm_code = x.c WHERE m.rxnorm_code IS NULL;
 

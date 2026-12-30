@@ -2,7 +2,8 @@
 --
 --   mysql -u root -p < his_expansion_sample_data.sql
 --
--- Run once, on a database that holds only the sample data from dump.sql. It stops
+-- Run once, after his_sample_data_corrections.sql and his_expansion.sql, on a database
+-- that holds only the sample data from dump.sql. It stops
 -- without changing anything if it was already loaded. Dates are relative to today.
 
 USE `hospital_information_system`;
@@ -187,7 +188,9 @@ INSERT INTO fee_schedules (fee_schedule_id, insurance_id, schedule_name, effecti
 INSERT INTO fee_schedule_items (fee_schedule_id, code, description, price, requires_authorization) VALUES
 (1, '71045', 'Chest X-ray', 200.00, 0), (1, '99213', 'Clinic visit', 200.00, 0), (1, 'ROOM-INPATIENT', 'Inpatient room', 500.00, 0),
 (2, '71045', 'Chest X-ray', 85.00, 0), (4, '71260', 'CT chest with contrast', 310.00, 1), (2, 'MED-1', 'Acetaminophen', 12.00, 0),
-(3, '99213', 'Clinic visit', 110.00, 1), (3, 'MED-4', 'Morphine', 35.00, 0);
+(3, '99213', 'Clinic visit', 110.00, 1);
+INSERT INTO fee_schedule_items (fee_schedule_id, code, description, price)
+SELECT 3, CONCAT('MED-', medication_id), med_name, 35.00 FROM medications WHERE med_name = 'Sumatriptan';
 INSERT INTO prior_authorizations (patient_id, insurance_id, code, requested_by_provider_id, requested_at, status, authorization_number, valid_from, valid_to) VALUES
 (4, 17, '99213', 4, '2026-04-02 12:00:00', 'Approved', 'AUTH-55012', '2026-01-01', '2027-12-31');
 INSERT INTO prior_authorizations (patient_id, insurance_id, code, requested_by_provider_id) VALUES (31, 30, '71260', 4);

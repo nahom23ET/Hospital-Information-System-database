@@ -29,7 +29,8 @@ refuses() {
   if [ $? -ne 0 ] && [[ "$out" == *"$2"* ]]; then ok "$1"; else bad "$1" "expected error '$2', got '$out'"; fi
 }
 
-load dump.sql ""; load his_features.sql ""; load his_expansion.sql ""
+load dump.sql ""; load his_features.sql ""; load his_sample_data_corrections.sql ""; load his_expansion.sql ""
+load his_sample_data_corrections.sql "a second time"
 load his_expansion.sql "a second time"; load his_expansion_sample_data.sql ""; load his_expansion.sql "after sample data"
 load his_features.sql "after the expansion"
 [ $fail -eq 0 ] || exit 1
@@ -38,6 +39,13 @@ equals "120 tables" 120 "SELECT COUNT(*) FROM information_schema.TABLES WHERE TA
 for v in $($MYSQL -N -e "SELECT TABLE_NAME FROM information_schema.VIEWS WHERE TABLE_SCHEMA='$DB'"); do
   out=$($MYSQL -N $DB -e "SELECT COUNT(*) FROM (SELECT * FROM $v) x" 2>&1) && ok "view $v runs" || bad "view $v runs" "$out"
 done
+
+# Sample data
+equals "no sample patient is given a drug they are allergic to" 0 "SELECT COUNT(*) FROM (SELECT e.patient_id, o.medication_id FROM medication_orders o JOIN encounters e USING (encounter_id) UNION SELECT patient_id, medication_id FROM prescriptions) x JOIN patient_allergies pa ON pa.patient_id=x.patient_id JOIN allergy_medication_rules r ON r.allergy_id=pa.allergy_id AND r.medication_id=x.medication_id"
+equals "no heparin, vancomycin or ceftriaxone by mouth" 0 "SELECT COUNT(*) FROM (SELECT medication_id, route FROM medication_orders UNION ALL SELECT medication_id, route FROM prescriptions) x JOIN medications m USING (medication_id) WHERE x.route='PO' AND m.form='Injection'"
+equals "medication charges match their orders" 0 "SELECT COUNT(*) FROM charges c JOIN medication_orders o USING (med_order_id) WHERE c.code <> CONCAT('MED-', o.medication_id)"
+equals "ER rooms belong to Emergency" Emergency "SELECT DISTINCT d.department_name FROM rooms r JOIN departments d USING (department_id) WHERE r.room_number LIKE 'ER-%'"
+equals "60 departments, none lost" 60 "SELECT COUNT(*) FROM departments"
 
 # Hospitals and beds
 equals "same department name allowed at another hospital" 3 "SELECT COUNT(*) FROM departments WHERE department_name='General Surgery'"
