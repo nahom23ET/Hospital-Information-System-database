@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { saw } from "@/lib/access";
 import { staff } from "@/lib/auth";
 import { q, type Row } from "@/lib/db";
 import { age, time } from "@/lib/format";
@@ -26,6 +27,7 @@ export default async function Waiting() {
        WHERE w.stage <> 'Done' ORDER BY array_position(ARRAY['High','Medium','Low'], w.triage_level) NULLS LAST, w.checkin_time`),
     doctor ? q("SELECT room_id AS value, 'Room ' || room_number || ', ' || department_name AS label FROM rooms JOIN departments USING (department_id) WHERE rooms.status = 'Available' AND room_type = 'Exam' ORDER BY 2") : [],
   ]);
+  if (clinical) await saw(me, rows.filter((r) => r.vitals).map((r) => r.patient_id), "Vital signs in the waiting room");
   const at = (s: string) => rows.filter((r) => r.stage === s), nurse = at("Nurse"), ready = at("Ready"), seen = at("With doctor");
 
   const person = (w: Row) => {

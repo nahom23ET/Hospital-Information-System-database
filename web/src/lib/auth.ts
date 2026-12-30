@@ -32,26 +32,27 @@ function passwordMatches(password: string, stored: string) {
 export async function signIn(username: string, password: string): Promise<string | null> {
   const name = username.trim().toLowerCase();
   const staff = await one(
-    `SELECT u.user_id, u.password_hash FROM users u JOIN employees e USING (employee_id)
-     WHERE lower(u.username) = $1 AND u.account_status = 'Active' AND e.status = 'Active'`, [name]);
-  const patient = staff ? undefined : await one(
-    `SELECT a.patient_account_id, a.password_hash FROM patient_accounts a JOIN patients p USING (patient_id)
-     WHERE lower(a.username) = $1 AND a.account_status = 'Active' AND p.deleted_at IS NULL`, [name]);
-  const account = staff ?? patient;
-  if (!account || !passwordMatches(password, account.password_hash)) return null;
+    `SELECT u.user_id, u.password_hash, u.account_status = 'Active' AND e.status = 'Active' AS open FROM users u JOIN employees e USING (employee_id) WHERE lower(u.username) = $1 ORDER BY open DESC LIMIT 1`, [name]);
+  const patient = staff?.open ? undefined : await one(
+    `SELECT a.patient_account_id, a.password_hash, a.account_status = 'Active' AND p.deleted_at IS NULL AS open FROM patient_accounts a JOIN patients p USING (patient_id) WHERE lower(a.username) = $1 ORDER BY open DESC LIMIT 1`, [name]);
+  const account = staff?.open || !patient?.open ? staff ?? patient : patient;
+  const log = (action: string, status: string, reason: string | null) => q("SELECT audit_sign_in($1, $2, $3, $4, $5)", [action, account?.user_id ?? null, account?.patient_account_id ?? null, status, reason]);
+  const wrong = !account ? "No account with this name" : !account.open ? "The account is locked or closed" : !passwordMatches(password, account.password_hash) ? "Wrong password" : null;
+  if (!account || wrong) { await log("SIGN IN", "Failed", wrong); return null; }
 
   const token = randomBytes(32).toString("base64url");
   await q("DELETE FROM app_sessions WHERE expires_at < now()");
   await q("INSERT INTO app_sessions (token_hash, user_id, patient_account_id, expires_at) VALUES ($1, $2, $3, now() + make_interval(hours => $4))",
-    [hash(token), staff?.user_id ?? null, patient?.patient_account_id ?? null, HOURS]);
+    [hash(token), account.user_id ?? null, account.patient_account_id ?? null, HOURS]);
+  await log("SIGN IN", "Success", null);
   (await cookies()).set(COOKIE, token, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production" && !process.env.INSECURE_COOKIES, path: "/", maxAge: HOURS * 3600 });
-  return staff ? "/staff" : "/portal";
+  return account.user_id ? "/staff" : "/portal";
 }
 
 export async function signOut() {
   const jar = await cookies();
   const token = jar.get(COOKIE)?.value;
-  if (token) await q("DELETE FROM app_sessions WHERE token_hash = $1", [hash(token)]);
+  if (token) await q("WITH gone AS (DELETE FROM app_sessions WHERE token_hash = $1 RETURNING user_id, patient_account_id) SELECT audit_sign_in('SIGN OUT', user_id, patient_account_id, 'Success', NULL) FROM gone", [hash(token)]);
   jar.delete(COOKIE);
 }
 

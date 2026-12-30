@@ -13,7 +13,7 @@ export default async function Messages() {
   const me = await patient();
   const { t, lang } = await getT();
   const rows = await q("SELECT m.*, v.provider_name, v.specialty FROM patient_messages m JOIN v_provider v USING (provider_id) WHERE patient_id = $1 ORDER BY sent_at, message_id", [me.patientId]);
-  await tx(null, (c) => c.query("UPDATE patient_messages SET read_at = localtimestamp WHERE patient_id = $1 AND sent_by = 'Provider' AND read_at IS NULL", [me.patientId]));
+  await tx({ account: me.accountId }, (c) => c.query("UPDATE patient_messages SET read_at = localtimestamp WHERE patient_id = $1 AND sent_by = 'Provider' AND read_at IS NULL", [me.patientId]));
   const providers = await q("SELECT provider_id, provider_name, specialty FROM v_provider WHERE is_active ORDER BY provider_name");
   const threads = [...Map.groupBy(rows, (r) => r.provider_id as number).values()].reverse();
   return (

@@ -31,12 +31,15 @@ export async function one<T extends Row = Row>(text: string, params: unknown[] =
   return (await q<T>(text, params))[0];
 }
 
+/** Who is acting: a staff user, a portal account, or a visitor who is not signed in. */
+export type Actor = { user: number } | { account: number } | "visitor";
 /** Runs the work in one transaction and tells the audit log who is acting. */
-export async function tx<T>(userId: number | null, work: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+export async function tx<T>(actor: Actor, work: (c: pg.PoolClient) => Promise<T>): Promise<T> {
   const c = await pool().connect();
   try {
     await c.query("BEGIN");
-    await c.query("SELECT set_config('app.user_id', $1, true)", [userId ? String(userId) : ""]);
+    await c.query("SELECT set_config('app.user_id', $1, true), set_config('app.account_id', $2, true), set_config('app.visitor', $3, true)",
+      actor === "visitor" ? ["", "", "1"] : "user" in actor ? [String(actor.user), "", ""] : ["", String(actor.account), ""]);
     const out = await work(c);
     await c.query("COMMIT");
     return out;

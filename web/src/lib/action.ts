@@ -3,7 +3,7 @@ import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import type { PoolClient } from "pg";
 import { getSession, type Patient, type Staff } from "./auth";
-import { tx, type Row } from "./db";
+import { tx, type Actor, type Row } from "./db";
 import { getT } from "./i18n";
 
 export type Result = { ok?: string; error?: string; at?: number };
@@ -85,10 +85,10 @@ function explain(e: unknown): string {
   return "Something went wrong. Nothing was saved";
 }
 
-async function perform(userId: number | null, work: (db: Db) => Promise<string | { go: string }>): Promise<Result> {
+async function perform(actor: Actor, work: (db: Db) => Promise<string | { go: string }>): Promise<Result> {
   let out: string | { go: string };
   try {
-    out = await tx(userId, (c) => work(wrap(c)));
+    out = await tx(actor, (c) => work(wrap(c)));
   } catch (e) {
     return { error: explain(e), at: Date.now() };
   }
@@ -102,7 +102,7 @@ export async function staffAction(perm: string, fd: FormData, work: (db: Db, f: 
   const me = await getSession();
   if (!me) return { error: "You were signed out. Sign in again", at: Date.now() };
   if (me.kind !== "staff" || !me.perms.has(perm)) return { error: "Your role can't do this", at: Date.now() };
-  return perform(me.userId, (db) => work(db, new Form(fd), me));
+  return perform({ user: me.userId }, (db) => work(db, new Form(fd), me));
 }
 
 /**
@@ -113,12 +113,12 @@ export async function patientAction(fd: FormData, work: (db: Db, f: Form, me: Pa
   const me = await getSession();
   if (!me || me.kind !== "patient") return { error: "You were signed out. Sign in again", at: Date.now() };
   if (fd.get("record") !== String(me.patientId)) return { error: (await getT()).t("You switched to another person's record in another window. Reload this page and try again."), at: Date.now() };
-  return perform(null, (db) => work(db, new Form(fd), me));
+  return perform({ account: me.accountId }, (db) => work(db, new Form(fd), me));
 }
 
 /** For the few forms on the public site, where nobody is signed in. */
 export async function publicAction(fd: FormData, work: (db: Db, f: Form) => Promise<string | { go: string }>): Promise<Result> {
-  return perform(null, (db) => work(db, new Form(fd)));
+  return perform("visitor", (db) => work(db, new Form(fd)));
 }
 
 export function needProvider(me: Staff): number {

@@ -15,6 +15,39 @@ CREATE TABLE app_sessions (
 -- ---------- audit log ----------
 CREATE FUNCTION app_user() RETURNS int LANGUAGE sql STABLE AS
 $$ SELECT nullif(current_setting('app.user_id', true), '')::int $$;
+CREATE FUNCTION app_account() RETURNS int LANGUAGE sql STABLE AS
+$$ SELECT nullif(current_setting('app.account_id', true), '')::int $$;
+
+-- Who acted: a staff user, a portal account (the patient or a caregiver), a visitor on the public site, or the system. And which patient it is about.
+ALTER TABLE audit_logs ADD actor_account_id int REFERENCES patient_accounts ON DELETE SET NULL, ADD actor_kind text NOT NULL DEFAULT 'System' CHECK (actor_kind IN ('Staff', 'Patient', 'Visitor', 'Anonymous', 'System')), ADD patient_id int;
+CREATE INDEX ON audit_logs (patient_id);
+CREATE INDEX ON audit_logs (actor_account_id);
+
+CREATE FUNCTION audit_patient(r jsonb) RETURNS int LANGUAGE plpgsql STABLE AS $$
+DECLARE e int := (r ->> 'encounter_id')::int; p int := (r ->> 'patient_id')::int;
+BEGIN
+  IF p IS NOT NULL THEN RETURN p; END IF;
+  IF e IS NULL THEN
+    e := CASE WHEN r ? 'lab_order_id' AND r ->> 'lab_order_id' IS NOT NULL THEN (SELECT encounter_id FROM lab_orders WHERE lab_order_id = (r ->> 'lab_order_id')::int)
+              WHEN r ->> 'med_order_id' IS NOT NULL THEN (SELECT encounter_id FROM medication_orders WHERE med_order_id = (r ->> 'med_order_id')::int)
+              WHEN r ->> 'surgical_case_id' IS NOT NULL THEN (SELECT encounter_id FROM surgical_cases WHERE surgical_case_id = (r ->> 'surgical_case_id')::int)
+              WHEN r ->> 'claim_id' IS NOT NULL THEN (SELECT encounter_id FROM claims WHERE claim_id = (r ->> 'claim_id')::int)
+              WHEN r ->> 'imaging_study_id' IS NOT NULL THEN (SELECT encounter_id FROM imaging_studies JOIN imaging_orders USING (imaging_order_id) WHERE imaging_study_id = (r ->> 'imaging_study_id')::int) END;
+  END IF;
+  IF e IS NOT NULL THEN SELECT patient_id INTO p FROM encounters WHERE encounter_id = e; RETURN p; END IF;
+  IF r ->> 'prescription_id' IS NOT NULL THEN SELECT patient_id INTO p FROM prescriptions WHERE prescription_id = (r ->> 'prescription_id')::int; RETURN p; END IF;
+  IF r ->> 'checkin_id' IS NOT NULL THEN SELECT patient_id INTO p FROM check_ins WHERE checkin_id = (r ->> 'checkin_id')::int; RETURN p; END IF;
+  IF r ->> 'appointment_id' IS NOT NULL THEN SELECT patient_id INTO p FROM appointments WHERE appointment_id = (r ->> 'appointment_id')::int; END IF;
+  RETURN p;
+END $$;
+
+-- Sign-ins go into the same log. A name that matches no account is not kept, because people sometimes type a password there.
+CREATE FUNCTION audit_sign_in(p_action text, p_user int, p_account int, p_status text, p_reason text) RETURNS void LANGUAGE sql AS $$
+  INSERT INTO audit_logs (action_type, entity_name, entity_pk, status, new_values_json, actor_user_id, actor_account_id, actor_kind, patient_id)
+  SELECT p_action, CASE WHEN p_account IS NOT NULL THEN 'patient_accounts' ELSE 'users' END, coalesce(p_user, p_account), p_status, CASE WHEN p_reason IS NOT NULL THEN json_build_object('reason', p_reason)::text END,
+         CASE WHEN p_status = 'Success' THEN p_user END, CASE WHEN p_status = 'Success' THEN p_account END,
+         CASE WHEN p_status <> 'Success' THEN 'Visitor' WHEN p_user IS NOT NULL THEN 'Staff' ELSE 'Patient' END, (SELECT patient_id FROM patient_accounts WHERE patient_account_id = p_account)
+$$;
 
 -- Passwords and the text of messages stay out of the log.
 CREATE FUNCTION audit_row() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -22,14 +55,17 @@ DECLARE
   o jsonb := CASE WHEN TG_OP <> 'INSERT' THEN to_jsonb(OLD) - '{password_hash,body}'::text[] END;
   n jsonb := CASE WHEN TG_OP <> 'DELETE' THEN to_jsonb(NEW) - '{password_hash,body}'::text[] END;
   cols text;
+  whole jsonb := coalesce(n, o);
+  hidden boolean := TG_TABLE_NAME = 'safety_events' AND TG_OP = 'INSERT' AND n ->> 'reported_by_employee_id' IS NULL;  -- An anonymous report stays anonymous here too.
 BEGIN
   IF TG_OP = 'UPDATE' THEN
     SELECT string_agg(key, ', '), jsonb_object_agg(key, o -> key), jsonb_object_agg(key, value)
     INTO cols, o, n FROM jsonb_each(n) WHERE value IS DISTINCT FROM o -> key;
     IF cols IS NULL THEN RETURN NULL; END IF;
   END IF;
-  INSERT INTO audit_logs (actor_user_id, action_type, entity_name, entity_pk, changed_columns, old_values_json, new_values_json, status)
-  VALUES (app_user(), TG_OP, TG_TABLE_NAME, (CASE WHEN TG_OP = 'DELETE' THEN to_jsonb(OLD) ELSE to_jsonb(NEW) END ->> TG_ARGV[0])::int,
+  INSERT INTO audit_logs (actor_user_id, actor_account_id, actor_kind, patient_id, action_type, entity_name, entity_pk, changed_columns, old_values_json, new_values_json, status)
+  VALUES (CASE WHEN NOT hidden THEN app_user() END, app_account(),
+          CASE WHEN hidden AND app_user() IS NOT NULL THEN 'Anonymous' WHEN app_user() IS NOT NULL THEN 'Staff' WHEN app_account() IS NOT NULL THEN 'Patient' WHEN current_setting('app.visitor', true) = '1' THEN 'Visitor' ELSE 'System' END, audit_patient(whole), TG_OP, TG_TABLE_NAME, (CASE WHEN TG_OP = 'DELETE' THEN to_jsonb(OLD) ELSE to_jsonb(NEW) END ->> TG_ARGV[0])::int,
           left(cols, 255), o::text, n::text, 'Success');
   RETURN NULL;
 END $$;

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { saw } from "@/lib/access";
 import { staff } from "@/lib/auth";
 import { one, q } from "@/lib/db";
 import { getT } from "@/lib/i18n";
@@ -26,6 +27,7 @@ export default async function Visit({ params }: { params: Promise<{ id: string }
      LEFT JOIN check_ins ci ON ci.checkin_id = e.checkin_id
      WHERE e.encounter_id = $1 AND e.deleted_at IS NULL`, [id]);
   if (!v) notFound();
+  await saw(me, [v.patient_id], "Visit");
   const { t, lang } = await getT();
   const open = v.status === "Open", can = (p: string) => me.perms.has(p), doctor = me.providerId !== null;
   const [allergies, vitals, notes, dx, procs, orders, rx, labs, scans, referrals, meds, codes, types, tests, scanKinds, cpts, alerts, docs, past] = await Promise.all([

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { saw } from "@/lib/access";
 import { staff } from "@/lib/auth";
 import { one, q } from "@/lib/db";
 import { day, dayTime, money } from "@/lib/format";
@@ -14,6 +15,7 @@ export default async function Claim({ params }: { params: Promise<{ id: string }
   if (!/^\d{1,9}$/.test(id)) notFound();
   const c = await one("SELECT b.*, p.first_name, p.last_name, p.mrn, i.payer_name, i.plan_name FROM v_claim_balance b JOIN patients p USING (patient_id) LEFT JOIN insurance_plans i USING (insurance_id) WHERE claim_id = $1", [id]);
   if (!c) notFound();
+  await saw(me, [c.patient_id], "Bill");
   const [plan, lines, payments, appeals] = await Promise.all([one("SELECT * FROM v_payment_plan WHERE claim_id = $1 AND status <> 'Stopped'", [id]), q("SELECT * FROM claim_lines WHERE claim_id = $1 ORDER BY line_number", [id]), q("SELECT * FROM payments WHERE claim_id = $1 ORDER BY payment_datetime DESC", [id]), q("SELECT * FROM claim_appeals WHERE claim_id = $1 ORDER BY appeal_level", [id])]);
   const claim = <Hidden name="claim" value={id} />, undecided = ["Submitted", "In Review", "Accepted", "Appealed"].includes(c.claim_status), pay = me.perms.has("process_payments");
   return (
