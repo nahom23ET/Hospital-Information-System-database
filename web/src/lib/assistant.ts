@@ -15,7 +15,7 @@ function patientLookups(me: Patient, t: T, lang: Lang): Lookup[] {
   return [
     { name: "appointments", about: "The patient's upcoming appointments", words: /appoint|visit|schedule|book|cita|visita|rendez|when.*(see|doctor)/i, run: async () => {
       const r = await q("SELECT a.appt_datetime, v.provider_name, d.department_name FROM appointments a JOIN v_provider v USING (provider_id) LEFT JOIN departments d ON d.department_id = a.department_id WHERE patient_id = $1 AND a.status = 'Scheduled' AND appt_datetime >= localtimestamp ORDER BY 1 LIMIT 5", id);
-      return { text: list(r.map((x) => `${dayTime(x.appt_datetime, lang)}, ${x.provider_name}, ${x.department_name}`), t("You have no upcoming appointments.")), links: [{ href: "/portal/appointments", label: t("Appointments") }, { href: "/portal/appointments/new", label: t("Book an appointment") }] };
+      return { text: list(r.map((x) => `${dayTime(x.appt_datetime, lang)}, ${x.provider_name}, ${t(x.department_name ?? "")}`), t("You have no upcoming appointments.")), links: [{ href: "/portal/appointments", label: t("Appointments") }, { href: "/portal/appointments/new", label: t("Book an appointment") }] };
     } },
     { name: "bills", about: "What the patient owes", words: /bill|owe|pay|cost|money|factura|debo|deuda|pagar|dois|payer|insur|segur|assur/i, run: async () => {
       const r = await q("SELECT * FROM v_claim_balance WHERE patient_id = $1 AND patient_owes > 0 ORDER BY admit_datetime", id);

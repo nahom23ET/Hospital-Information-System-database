@@ -22,7 +22,7 @@ export default async function Documents() {
       <PageHead title={t("Documents")} sub={t("Open a document to read, print or save it as a PDF.")} />
       <Stack>
         <Card title={t("Visit summaries")} flush>
-          <Table caption={t("Visit summaries")} head={[t("Visit"), t("With"), t("Where"), ""]} rows={visits.map((v) => [<><strong>{day(v.admit_datetime, lang)}</strong><br />{t(v.encounter_type)}</>, v.provider_name, v.department_name, <Link key="l" className="link" href={`/portal/documents/${v.encounter_id}`}>{t("Open summary")}<span className="sr-only"> {day(v.admit_datetime, lang)}</span></Link>])} empty={t("Nothing here yet.")} />
+          <Table caption={t("Visit summaries")} head={[t("Visit"), t("With"), t("Where"), ""]} rows={visits.map((v) => [<><strong>{day(v.admit_datetime, lang)}</strong><br />{t(v.encounter_type)}</>, v.provider_name, t(v.department_name ?? ""), <Link key="l" className="link" href={`/portal/documents/${v.encounter_id}`}>{t("Open summary")}<span className="sr-only"> {day(v.admit_datetime, lang)}</span></Link>])} empty={t("Nothing here yet.")} />
         </Card>
         <Card title={t("Notes from your care team")}>
           {notes.length ? <div className="grid divide-y divide-line">{notes.map((n) => (

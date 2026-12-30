@@ -28,7 +28,7 @@ export default async function Appointments({ searchParams }: { searchParams: Pro
           <Table caption={t("Coming up")} head={[t("When"), t("With"), t("Where"), ""]} empty={t("You have no upcoming appointments.")}
             rows={up.map((a) => [
               <><span className="font-semibold">{longDay(a.appt_datetime, lang)}</span><br />{time(a.appt_datetime, lang)}, {t("{n} minutes", { n: a.duration_minutes })}</>,
-              <>{a.provider_name}<br /><span className="text-sm text-muted">{a.specialty}</span></>, a.department_name,
+              <>{a.provider_name}<br /><span className="text-sm text-muted">{a.specialty}</span></>, t(a.department_name ?? ""),
               <div key="a" className="flex flex-wrap gap-2">
                 {a.appt_datetime.slice(0, 10) === today() && !a.checked_in && <FormDialog small tone="primary" open={t("Check in")} title={t("Check in")} action={checkInOnline} submit={t("Check in")} closeLabel={t("Close")}><Hidden name="id" value={a.appointment_id} /><Area label={t("Is there anything you want us to know first?")} name="symptoms" /></FormDialog>}
                 {a.checked_in ? <Badge tone="good">{t("Checked in")}</Badge> : a.ahead && <ActionForm inline tone="bad" action={cancelVisit} submit={t("Cancel")} confirm={t("Cancel this visit?")}><Hidden name="id" value={a.appointment_id} /></ActionForm>}
@@ -36,7 +36,7 @@ export default async function Appointments({ searchParams }: { searchParams: Pro
         </Card>
         <Card title={t("Past appointments")} flush>
           <Table caption={t("Past appointments")} head={[t("When"), t("With"), t("Where"), t("Status")]} empty={t("Nothing here yet.")}
-            rows={past.map((a) => [`${day(a.appt_datetime, lang)}, ${time(a.appt_datetime, lang)}`, a.provider_name, a.department_name, <Status key="s" value={a.status} label={t(a.status)} />])} />
+            rows={past.map((a) => [`${day(a.appt_datetime, lang)}, ${time(a.appt_datetime, lang)}`, a.provider_name, t(a.department_name ?? ""), <Status key="s" value={a.status} label={t(a.status)} />])} />
         </Card>
       </Stack>
     </>

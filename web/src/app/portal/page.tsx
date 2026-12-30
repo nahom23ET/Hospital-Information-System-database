@@ -31,7 +31,7 @@ export default async function PortalHome() {
           <section className="rounded-xl bg-primary p-5 text-primary-ink" aria-labelledby="next">
             <h2 id="next" className="font-semibold">{t("Your next appointment")}</h2>
             <p className="mt-1 text-2xl font-bold">{longDay(next.appt_datetime, lang)}, {time(next.appt_datetime, lang)}</p>
-            <p className="mt-1">{next.provider_name}, {next.department_name}</p>
+            <p className="mt-1">{next.provider_name}, {t(next.department_name ?? "")}</p>
             <div className="mt-4 flex flex-wrap items-center gap-2">
               {isToday && !next.checked_in && (
                 <FormDialog open={t("Check in now")} title={t("Check in")} action={checkInOnline} submit={t("Check in")} closeLabel={t("Close")}>

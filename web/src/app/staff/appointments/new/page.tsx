@@ -10,6 +10,6 @@ export const metadata = { title: "Book an appointment" };
 export default async function Book({ searchParams }: { searchParams: Search }) {
   await staff("create_appointments");
   const { t, lang } = await getT();
-  const [providers, people] = await Promise.all([q("SELECT * FROM v_provider WHERE is_active ORDER BY provider_name"), q("SELECT patient_id, first_name, last_name, mrn FROM patients WHERE deleted_at IS NULL ORDER BY last_name, first_name")]);
+  const [providers, people] = await Promise.all([q("SELECT provider_id, provider_name, specialty, department_name FROM v_provider JOIN departments USING (department_id) WHERE is_active"), q("SELECT patient_id, first_name, last_name, mrn FROM patients WHERE deleted_at IS NULL ORDER BY last_name, first_name")]);
   return <><PageHead title={t("Book an appointment")} /><SlotPicker providers={providers} patients={people} search={await searchParams} action={bookFor} t={t} lang={lang} /></>;
 }

@@ -383,4 +383,13 @@ export const fr: Record<string, string> = {
   "Housekeeping": "Entretien",
   "Transport": "Transport",
   "Security": "Sécurité",
+  "Department": "Service",
+  "All departments": "Tous les services",
+  "Cardiology": "Cardiologie",
+  "Emergency": "Urgences",
+  "Intensive Care": "Soins intensifs",
+  "Neurology": "Neurologie",
+  "Oncology": "Oncologie",
+  "Orthopedics": "Orthopédie",
+  "Pediatrics": "Pédiatrie",
 };
