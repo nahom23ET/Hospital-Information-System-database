@@ -421,6 +421,7 @@ API endpoint groups: Authentication, Patient Management, Patient Portal, Check-I
 | `his_expansion_sample_data.sql` | Made-up sample data for the expansion. Optional |
 | `his_erd.md` | Diagram of the 66 original tables and their 110 relationships |
 | `his_erd_expansion.md` | Diagrams of the 54 added tables, by area |
+| `web/` | The web app: patient portal and staff screens. See [web/README.md](web/README.md) |
 | `tests/run_tests.sh` | Installs everything on a test server and checks the rules |
 | `.github/workflows/test.yml` | Runs the tests on GitHub |
 | `business_requirements_v5.docx` | Business & Technical Requirements Document v5.0, including what the database leaves to the application |
