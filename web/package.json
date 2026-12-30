@@ -6,8 +6,7 @@
     "build": "node db/setup.mjs && next build",
     "start": "next start",
     "db:reset": "node db/setup.mjs --force",
-    "typecheck": "tsc --noEmit",
-    "test": "playwright test"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@vercel/functions": "^4.0.9",

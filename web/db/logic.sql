@@ -16,10 +16,11 @@ CREATE TABLE app_sessions (
 CREATE FUNCTION app_user() RETURNS int LANGUAGE sql STABLE AS
 $$ SELECT nullif(current_setting('app.user_id', true), '')::int $$;
 
+-- Passwords and the text of messages stay out of the log.
 CREATE FUNCTION audit_row() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
-  o jsonb := CASE WHEN TG_OP <> 'INSERT' THEN to_jsonb(OLD) - 'password_hash' END;
-  n jsonb := CASE WHEN TG_OP <> 'DELETE' THEN to_jsonb(NEW) - 'password_hash' END;
+  o jsonb := CASE WHEN TG_OP <> 'INSERT' THEN to_jsonb(OLD) - '{password_hash,body}'::text[] END;
+  n jsonb := CASE WHEN TG_OP <> 'DELETE' THEN to_jsonb(NEW) - '{password_hash,body}'::text[] END;
   cols text;
 BEGIN
   IF TG_OP = 'UPDATE' THEN
@@ -37,7 +38,9 @@ DO $$ DECLARE t text; k text; BEGIN
   FOREACH t IN ARRAY ARRAY['appointments','bed_assignments','blood_units','charges','claims','clinical_alerts','clinical_notes','diagnoses',
     'employees','encounters','imaging_orders','imaging_reports','lab_orders','lab_results','medication_administrations','medication_dispenses',
     'medication_orders','patient_accounts','patient_allergies','patient_home_medications','patient_insurance','patients','payments','payroll',
-    'prescriptions','prior_authorizations','safety_events','surgical_cases','timesheets','transfusions','users','vital_signs','referrals'] LOOP
+    'prescriptions','prior_authorizations','safety_events','surgical_cases','timesheets','transfusions','users','vital_signs','referrals',
+    'patient_messages','patient_emergency_contacts','patient_problems','patient_addresses','procedures','discharge_notes','check_ins','surgical_checklists','claim_appeals',
+    'study_enrollments','staff_schedule','rooms','user_roles'] LOOP
     SELECT a.attname INTO STRICT k FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
     WHERE i.indrelid = t::regclass AND i.indisprimary;
     EXECUTE format('CREATE TRIGGER z_audit AFTER INSERT OR UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION audit_row(%L)', t, k);
