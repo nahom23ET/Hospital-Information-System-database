@@ -28,7 +28,7 @@ npm run dev
 
 ## How it is built
 
-- Next.js, TypeScript, Tailwind and PostgreSQL. `db/tables.sql`, `db/data.sql` and `db/constraints.sql` are converted from the MySQL files by `tools/convert.py`. `db/logic.sql` holds the safety rules, ported from the MySQL triggers and procedures. `db/features.sql` adds the tables for public requests, caregivers, payment plans, prices and video visits.
+- Next.js, JavaScript, Tailwind and PostgreSQL. `db/tables.sql`, `db/data.sql` and `db/constraints.sql` are converted from the MySQL files by `tools/convert.py`. `db/logic.sql` holds the safety rules, ported from the MySQL triggers and procedures. `db/features.sql` adds the tables for public requests, caregivers, payment plans, prices and video visits.
 - `db/shift.sql` moves the sample dates so that the hospital always looks busy today. `db/demo.sql` adds sign-ins, demo history, and roles that match each person's job. In the original sample data some roles don't match (for example, transport staff could submit claims).
 - `npm run build` loads the demo data when the database is empty or older than `VERSION` in `db/setup.mjs`.
 
