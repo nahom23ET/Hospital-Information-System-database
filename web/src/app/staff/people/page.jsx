@@ -1,0 +1,49 @@
+import { staff } from "@/lib/auth";
+import { q } from "@/lib/db";
+import { addDays, day, dayTime, money, today } from "@/lib/format";
+import { getT } from "@/lib/i18n";
+import { departments } from "@/lib/options";
+import { addShift, cancelShift, decideTimesheet, editEmployee, movePayroll, runPayroll } from "@/actions/hospital";
+import { ActionForm, FormDialog } from "@/components/client";
+import { Badge, Card, Hidden, Input, PageHead, Pair, Select, Stack, Status, Table, Tabs } from "@/components/ui";
+
+export const metadata = { title: "People and pay" };
+
+export default async function People({ searchParams }) {
+  const me = await staff("manage_employees", "view_timesheets", "view_payroll", "manage_schedules");
+  const { t } = await getT();
+  const sp = await searchParams, can = (p) => me.perms.has(p);
+  const tabs = [{ key: "employees", label: "Employees", ok: can("manage_employees") }, { key: "schedule", label: "Shifts", ok: can("manage_schedules") }, { key: "timesheets", label: "Timesheets", ok: can("view_timesheets") }, { key: "payroll", label: "Payroll", ok: can("view_payroll") }, { key: "licenses", label: "Licenses", ok: can("manage_employees") }].filter((x) => x.ok);
+  const view = tabs.find((x) => x.key === sp.view)?.key ?? tabs[0].key;
+  return <><PageHead title={t("People and pay")} /><Tabs label="People and pay" current={view} items={tabs.map((x) => ({ ...x, href: `?view=${x.key}` }))} />
+    {view === "employees" && <Employees find={(sp.q ?? "").trim()} />}{view === "schedule" && <Shifts />}{view === "timesheets" && <Timesheets me={me} />}{view === "payroll" && <Payroll me={me} run={sp.run} />}{view === "licenses" && <Licenses />}</>;
+}
+async function Employees({ find }) {
+  const [rows, deps, jobs] = await Promise.all([q("SELECT e.*, d.department_name, p.position_name FROM employees e LEFT JOIN departments d USING (department_id) LEFT JOIN positions p USING (position_id) WHERE $1 = '' OR concat_ws(' ', e.first_name, e.last_name, e.employee_no, d.department_name, p.position_name) ILIKE '%' || $1 || '%' ORDER BY e.last_name, e.first_name LIMIT 200", [find.replace(/[%_\\]/g, "\\$&")]), departments(), q("SELECT position_id AS value, position_name AS label FROM positions ORDER BY 2")]);
+  return <Stack><form role="search" className="flex flex-wrap items-end gap-3"><input type="hidden" name="view" value="employees" /><div className="min-w-60 flex-1"><label className="label" htmlFor="find">Search by name, job or department</label><input id="find" type="search" name="q" className="input" defaultValue={find} /></div><button className="btn btn-primary">Search</button></form>
+    <Card flush><Table caption="Employees" empty="Nobody matches." head={["Name", "Job", "Department", "Since", "Status", ""]} rows={rows.map((e) => [<><strong>{e.last_name}, {e.first_name}</strong><span className="block text-sm text-muted">{e.employee_no}</span></>, e.position_name, e.department_name, day(e.hire_date), <Status key="s" value={e.status} />, <FormDialog key="f" small open={<>Edit<span className="sr-only"> {e.first_name} {e.last_name}</span></>} title={`${e.first_name} ${e.last_name}`} action={editEmployee} submit="Save"><Hidden name="id" value={e.employee_id} /><Select label="Job" name="position" required defaultValue={e.position_id ?? ""} options={jobs } /><Select label="Department" name="department" required defaultValue={e.department_id ?? ""} options={deps} /><Select label="Status" name="status" required defaultValue={e.status} options={["Active", "Inactive"]} hint="Someone inactive can't sign in." /></FormDialog>])} /></Card></Stack>;
+}
+async function Shifts() {
+  const [rows, people, deps, kinds] = await Promise.all([q("SELECT ss.*, e.first_name || ' ' || e.last_name AS name, s.shift_name, s.start_time, s.end_time, d.department_name FROM staff_schedule ss JOIN employees e USING (employee_id) JOIN shifts s USING (shift_id) JOIN departments d ON d.department_id = ss.department_id WHERE shift_date BETWEEN current_date AND current_date + 14 AND ss.status = 'Scheduled' ORDER BY shift_date, start_time, name"), q("SELECT employee_id AS value, last_name || ', ' || first_name AS label FROM employees WHERE status = 'Active' ORDER BY 2"), departments(), q("SELECT shift_id AS value, shift_name || ' (' || left(start_time::text, 5) || ' to ' || left(end_time::text, 5) || ')' AS label FROM shifts ORDER BY start_time")]);
+  return <Card title="Next two weeks" flush action={<FormDialog small tone="primary" open="Add a shift" title="Add a shift" action={addShift} submit="Add"><Select label="Employee" name="employee" required placeholder="Choose" options={people } /><Pair><Input label="Day" name="date" type="date" required min={today()} defaultValue={addDays(today(), 1)} /><Select label="Shift" name="shift" required placeholder="Choose" options={kinds } /></Pair><Select label="Department" name="department" required placeholder="Choose" options={deps} /></FormDialog>}>
+    <Table caption="Shifts" head={["Day", "Who", "Shift", "Department", ""]} empty="No shifts are planned." rows={rows.map((s) => [day(s.shift_date), <strong key="n">{s.name}</strong>, `${s.shift_name}, ${s.start_time.slice(0, 5)} to ${s.end_time.slice(0, 5)}`, s.department_name, <ActionForm key="a" inline tone="plain" action={cancelShift} submit="Remove" confirm="Remove it?"><Hidden name="id" value={s.schedule_id} /></ActionForm>])} /></Card>;
+}
+async function Timesheets({ me }) {
+  const rows = await q("SELECT t.*, e.first_name || ' ' || e.last_name AS name FROM timesheets t JOIN employees e USING (employee_id) ORDER BY (approval_status = 'Pending') DESC, work_date DESC LIMIT 100");
+  const h = (m) => `${Math.floor(m / 60)} h ${m % 60 ? `${m % 60} min` : ""}`;
+  const btn = (id, to, label, tone) => <ActionForm inline tone={tone} action={decideTimesheet} submit={label}><Hidden name="id" value={id} /><Hidden name="to" value={to} /></ActionForm>;
+  return <Card flush><Table caption="Timesheets" head={["Day", "Who", "Clock", "Hours", "Status", ""]} rows={rows.map((s) => [day(s.work_date), <strong key="n">{s.name}</strong>, `${dayTime(s.clock_in)} to ${dayTime(s.clock_out)}`, <>{h(s.regular_minutes ?? 0)}{s.overtime_minutes > 0 && <span className="block text-sm">and {h(s.overtime_minutes)} overtime</span>}</>, <Status key="s" value={s.approval_status} />, s.approval_status === "Pending" && me.perms.has("approve_timesheets") && s.employee_id !== me.employeeId && <div key="b" className="flex gap-2">{btn(s.timesheet_id, "Approved", "Approve", "primary")}{btn(s.timesheet_id, "Rejected", "Reject", "plain")}</div>])} /></Card>;
+}
+async function Payroll({ me, run }) {
+  const id = /^\d{1,9}$/.test(run ?? "") ? run : null, can = me.perms.has("process_payroll");
+  const [rows, items] = await Promise.all([q("SELECT p.*, (SELECT count(*) FROM payroll_items i WHERE i.payroll_id = p.payroll_id) AS people, (SELECT sum(net_pay) FROM payroll_items i WHERE i.payroll_id = p.payroll_id) AS total FROM payroll p ORDER BY date_to DESC, payroll_id DESC LIMIT 60"), id ? q("SELECT i.*, e.first_name || ' ' || e.last_name AS name FROM payroll_items i JOIN employees e USING (employee_id) WHERE payroll_id = $1 ORDER BY e.last_name", [id]) : []]);
+  const btn = (r, to, label, confirm) => <ActionForm inline tone={to === "Void" ? "plain" : "primary"} action={movePayroll} submit={label} confirm={confirm}><Hidden name="id" value={r.payroll_id} /><Hidden name="to" value={to} /></ActionForm>;
+  return <Stack>
+    {id && <Card title={`Pay run ${rows.find((r) => String(r.payroll_id) === id)?.ref_no ?? id}`} flush action={<a className="btn btn-plain btn-sm" href="?view=payroll">Close</a>}><Table caption="Pay run" head={["Who", "Base pay", "Allowances", "Deductions", "Net pay"]} rows={items.map((i) => [<strong key="n">{i.name}</strong>, money(i.base_salary), money(i.allowances_total), money(i.deductions_total), <strong key="t" className="num">{money(i.net_pay)}</strong>])} /></Card>}
+    <Card title="Pay runs" flush action={can && <FormDialog small tone="primary" open="Create a pay run" title="Create a pay run" action={runPayroll} submit="Create draft" intro="Hourly staff are paid from approved timesheets. No real money moves."><Pair><Input label="From" name="from" type="date" required defaultValue={addDays(today(), -14)} /><Input label="To" name="to" type="date" required defaultValue={addDays(today(), -1)} /></Pair><Select label="How often" name="type" required defaultValue="Biweekly" options={["Weekly", "Biweekly", "Monthly"]} /></FormDialog>}>
+      <Table caption="Pay runs" head={["Run", "Period", "People", "Net pay", "Status", ""]} rows={rows.map((r) => [<a key="l" className="link font-semibold" href={`?view=payroll&run=${r.payroll_id}`}>{r.ref_no}</a>, `${day(r.date_from)} to ${day(r.date_to)}`, r.people, money(r.total), <Status key="s" value={r.status} />, can && <div key="a" className="flex flex-wrap gap-2">{r.status === "Draft" && btn(r, "Processed", "Approve")}{r.status === "Processed" && btn(r, "Paid", "Mark as paid")}{["Draft", "Processed"].includes(r.status) && btn(r, "Void", "Cancel", "Cancel it?")}</div>])} /></Card></Stack>;
+}
+async function Licenses() {
+  const rows = await q("SELECT l.*, e.first_name || ' ' || e.last_name AS name, expiration_date < current_date AS expired, expiration_date < current_date + 90 AS soon FROM employee_licenses l JOIN employees e USING (employee_id) ORDER BY expiration_date");
+  return <Card flush><Table caption="Licenses" head={["Who", "License", "Number", "Expires", "Status"]} rows={rows.map((l) => [<strong key="n">{l.name}</strong>, `${l.license_type}, ${l.issuing_state ?? ""}`, l.license_number, <>{day(l.expiration_date)} {l.expired ? <Badge tone="bad">Expired</Badge> : l.soon ? <Badge tone="warn">Soon</Badge> : null}</>, <Status key="s" value={l.status} />])} /></Card>;
+}

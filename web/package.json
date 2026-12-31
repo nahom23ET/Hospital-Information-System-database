@@ -5,8 +5,7 @@
     "dev": "next dev",
     "build": "node db/setup.mjs && next build",
     "start": "next start",
-    "db:reset": "node db/setup.mjs --force",
-    "typecheck": "tsc --noEmit"
+    "db:reset": "node db/setup.mjs --force"
   },
   "dependencies": {
     "@vercel/functions": "^4.0.9",
@@ -20,11 +19,6 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",
-    "@types/node": "^26.6.12",
-    "@types/pg": "^8.23.1",
-    "@types/react": "^19.3.4",
-    "@types/react-dom": "^19.3.0",
-    "tailwindcss": "^4.3.5",
-    "typescript": "^7.1.2"
+    "tailwindcss": "^4.3.5"
   }
 }
